@@ -956,7 +956,7 @@ function closeSheet(from, v) {
   app.inert = false; sheetMode = null;
   // 关闭动画不挡手：弹层一开始退场，下面的页面就能点。
   layer.classList.add('closing'); root.classList.remove('sheet-up');
-  const gone = () => { clearTimeout(closeTimer); if (!sheetOpen) { layer.hidden = true; layer.classList.remove('closing'); fill(sheetBody); } };
+  const gone = () => { clearTimeout(closeTimer); if (!sheetOpen) { layer.hidden = true; layer.classList.remove('closing'); fill(sheetBody); holdMap(); } };
   closeTimer = setTimeout(gone, RM.matches ? 0 : dlg ? 300 : 900);
   if (dlg) { sheet.style.transform = dlgTf(false); sheet.style.opacity = '0'; }
   else { const cur = springStop(sheet); springTo(sheet, typeof from === 'number' ? from : cur ? cur.x : 0, sheetGone(), typeof v === 'number' ? v : cur ? cur.v : 0, { k: 230, c: 30, tf: sheetTf, done: gone }); }
@@ -1595,6 +1595,12 @@ const SC = {
   get top() { return WIDE.matches ? $('#paneTrip').getBoundingClientRect().top : 0; },
   to(top, smooth) { (WIDE.matches ? $('#paneTrip') : window).scrollTo({ top: Math.max(0, top), behavior: smooth && !RM.matches ? 'smooth' : 'instant' }); }
 };
+// 地图页固定停在这个滚动位置，地图顶上多出的一截就在状态栏后面（见 app.css 的 --lead）
+const mapLead = () => parseFloat(getComputedStyle($('#paneMap')).getPropertyValue('--lead')) || 0;
+function holdMap() {
+  if (WIDE.matches || UI.tab !== 'map' || sheetOpen) return;
+  if (Math.abs(scrollY - mapLead()) > 1) SC.to(mapLead());
+}
 const tabY = {};
 function setTab(t) {
   if (UI.tab === t) return;
@@ -1606,7 +1612,7 @@ function setTab(t) {
   $('#tabbar').style.setProperty('--i', TABS.indexOf(t));
   app.classList.remove('collapsed');
   if (t === 'done') renderDone();
-  if (!WIDE.matches) SC.to(t === 'map' ? 0 : tabY[t] || 0);
+  if (!WIDE.matches) SC.to(t === 'map' ? mapLead() : tabY[t] || 0);
   syncScroll();
   if (t === 'map') renderMap(true);
   // 地图里有固定定位的控件，动画只能用透明度
@@ -1659,8 +1665,9 @@ function syncScroll() {
 }
 (() => {
   const pane = $('#paneTrip');
-  let lastY = 0, ticking = false;
+  let lastY = 0, ticking = false, still = 0;
   const onScroll = () => {
+    if (UI.tab === 'map') { clearTimeout(still); still = setTimeout(holdMap, 120); }
     if (ticking) return; ticking = true;
     requestAnimationFrame(() => {
       ticking = false;
@@ -2397,7 +2404,7 @@ addEventListener('resize', () => {
   // Safari 收起地址栏也会触发 resize，这种小变化不用重画地图
   const minor = !WIDE.matches && innerWidth === vw && Math.abs(innerHeight - vh) < 120;
   if (!minor) { vw = innerWidth; vh = innerHeight; }
-  cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (!minor && mapVisible()) renderMap(false); syncScroll(); });
+  cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { holdMap(); if (!minor && mapVisible()) renderMap(false); syncScroll(); });
 });
 
 renderAll();
