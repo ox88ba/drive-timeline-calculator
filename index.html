@@ -3,50 +3,39 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-  <meta name="theme-color" content="#EDEFEA" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0E1114" media="(prefers-color-scheme: dark)">
   <title>时光路书</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Noto+Sans+SC:wght@400;500;700&family=Noto+Serif+SC:wght@600;700&display=swap">
-  <link rel="stylesheet" href="./app.css?v=20261013-m4">
-  <script>try{var t=localStorage.getItem('roadbook.theme');if(t==='dark'||t==='light')document.documentElement.dataset.theme=t;}catch(e){}</script>
+  <link rel="stylesheet" href="./app.css?v=20261230-lg1">
+  <script>
+  // 首屏绘制前确定深浅色：手动选择优先，否则跟随系统。样式只认 data-mode。
+  (function () {
+    var r = document.documentElement, m = matchMedia('(prefers-color-scheme: dark)');
+    function sync() { r.dataset.mode = r.dataset.theme || (m.matches ? 'dark' : 'light'); }
+    try { var t = localStorage.getItem('roadbook.theme'); if (t === 'dark' || t === 'light') r.dataset.theme = t; } catch (e) {}
+    sync(); m.addEventListener('change', sync); window.syncMode = sync;
+  })();
+  </script>
 </head>
 <body>
 <div class="app" id="app" data-tab="trip">
-  <header class="top">
-    <div class="collapsible"><div>
-      <div class="brand-row">时光路书 </div>
-      <h1 id="tripName">新行程</h1>
-      <button class="depart-chip press" id="departChip" type="button"></button>
-    </div></div>
-    <div class="stats" aria-label="行程摘要">
-      <div class="stat"><span>天数</span><strong id="stDays">—</strong></div>
-      <div class="stat"><span>里程 km</span><strong id="stKm">—</strong></div>
-      <div class="stat"><span>驾驶</span><strong id="stDrive">—</strong></div>
-      <div class="stat"><span>最终抵达</span><strong id="stEnd">—</strong></div>
-    </div>
-    <p class="sumline mono" id="sumLine"></p>
-    <div class="top-actions">
-      <button class="icon-btn press" id="undoBtn" type="button" aria-label="撤销上一步" title="撤销（⌘Z）" disabled></button>
-      <button class="icon-btn press" id="shareBtn" type="button" aria-label="分享与导出"></button>
-      <button class="icon-btn press" id="moreBtn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false"></button>
-    </div>
-    <nav class="daychips" id="dayChips" aria-label="按天跳转"></nav>
-  </header>
+  <div class="sky" aria-hidden="true"></div>
 
   <div class="panes">
     <section class="pane pane-trip is-active" id="paneTrip" aria-label="行程时间轴">
       <div class="pane-inner">
-        <section class="pvbar" id="previewBar" hidden>
-          <div class="stack"><b id="pvTitle"></b><span id="pvNote"></span></div>
-          <div class="pv-acts" id="pvActs">
-            <button class="btn btn-primary btn-sm press" id="pvAdopt" type="button">存为我的行程</button>
-            <button class="btn btn-ghost btn-sm press" id="pvLeave" type="button">返回我的行程</button>
+        <div class="edge-top" aria-hidden="true"><i></i></div>
+        <header class="hero" id="hero">
+          <h1 id="tripName">新行程</h1>
+          <button class="depart-chip press" id="departChip" type="button"></button>
+          <div class="stats" aria-label="行程摘要">
+            <div class="stat"><strong id="stDays">—</strong><span>天数</span></div>
+            <div class="stat"><strong id="stKm">—</strong><span>公里</span></div>
+            <div class="stat"><strong id="stDrive">—</strong><span>驾驶</span></div>
+            <div class="stat"><strong id="stEnd">—</strong><span>最终抵达</span></div>
           </div>
-        </section>
+        </header>
         <section class="welcome" id="welcome" hidden>
-          <h2>每一站几点到，一目了然</h2>
+          <svg class="arc" id="arc" viewBox="0 0 340 170" role="img" aria-label="从日出到日落的太阳轨迹"></svg>
+          <h2><span>每一站几点到，</span><span>一目了然</span></h2>
           <p>选好出发地和目的地，按高德导航排出每天的到达时间。</p>
           <button class="btn btn-primary press" id="pickOrigin" type="button">选择出发地</button>
           <div class="btn-row">
@@ -54,34 +43,38 @@
             <button class="btn btn-ghost press" id="openCode" type="button">打开分享码</button>
           </div>
         </section>
+        <nav class="daychips glass" id="dayChips" aria-label="按天跳转"></nav>
+        <section class="pvbar" id="previewBar" hidden>
+          <div class="stack"><b id="pvTitle"></b><span id="pvNote"></span></div>
+          <div class="pv-acts" id="pvActs">
+            <button class="btn btn-primary btn-sm press" id="pvAdopt" type="button">存为我的行程</button>
+            <button class="btn btn-ghost btn-sm press" id="pvLeave" type="button">返回我的行程</button>
+          </div>
+        </section>
         <section class="warns" id="warns" data-open="false" hidden>
           <button class="warns-head" id="warnsToggle" type="button" aria-expanded="false" aria-controls="warnsList"></button>
           <div class="warns-list" id="warnsList"><div id="warnsItems"></div></div>
         </section>
-        <div class="tl-tools" id="tlTools">
-          <h2>时间轴</h2>
-          <button class="tool-btn press" id="reorderBtn" type="button"></button>
-        </div>
         <div class="tl" id="tl"></div>
-        <button class="add-big press" id="addBtn" type="button"></button>
+        <div class="tl-tools" id="tlTools">
+          <button class="btn btn-ghost press" id="addBtn" type="button"></button>
+          <button class="btn btn-ghost press" id="reorderBtn" type="button"></button>
+        </div>
         <p class="foot" id="foot">时长来自高德导航，不含休息和临时路况。</p>
       </div>
     </section>
 
     <section class="pane pane-map" id="paneMap" aria-label="路线地图">
-      <div class="pane-inner">
-        <div class="map-days" id="mapDays" role="group" aria-label="按天筛选路线"></div>
-        <div class="map-wrap" id="mapWrap">
-          <div class="map" id="map">
-            <svg id="mapSvg" aria-hidden="true"></svg>
-            <div id="pins"></div>
-            <div class="amap" id="amap" aria-label="高德地图路线"></div>
-            <span class="map-loading" id="mapLoading" hidden><i class="spin"></i>正在加载高德地图</span>
-            <span class="map-note" id="mapNote">示意图</span>
-          </div>
-        </div>
-        <div class="day-list" id="dayList"></div>
+      <div class="map" id="map">
+        <svg id="mapSvg" aria-hidden="true"></svg>
+        <div id="pins"></div>
+        <div class="amap" id="amap" aria-label="高德地图路线"></div>
+      </div>
+      <span class="map-loading" id="mapLoading" hidden><i class="spin"></i>正在加载高德地图</span>
+      <span class="map-note" id="mapNote">示意图</span>
+      <div class="map-dock glass" id="mapDock">
         <p class="map-daycard" id="mapDayCard" hidden></p>
+        <div class="map-days" id="mapDays" role="group" aria-label="按天筛选路线"></div>
       </div>
     </section>
 
@@ -92,12 +85,28 @@
     <aside class="inspector" id="inspector" aria-label="站点详情与总览"></aside>
   </div>
 
-  <nav class="tabbar" role="tablist" aria-label="视图">
-    <span class="tab-ind" id="tabInd"></span>
-    <button class="tab" role="tab" data-tab="trip" aria-selected="true" type="button"></button>
-    <button class="tab" role="tab" data-tab="map" aria-selected="false" type="button"></button>
-    <button class="tab" role="tab" data-tab="done" aria-selected="false" type="button"></button>
-  </nav>
+  <div class="edge-bot" aria-hidden="true"></div>
+
+  <div class="top" id="top">
+    <div class="title-pill glass" id="titlePill"><b id="pillName"></b><span id="sumLine"></span></div>
+    <div class="top-actions glass">
+      <button class="tb" id="undoBtn" type="button" aria-label="撤销上一步" title="撤销（⌘Z）" disabled></button>
+      <button class="tb" id="shareBtn" type="button" aria-label="分享与导出"></button>
+      <button class="tb" id="moreBtn" type="button" aria-label="更多操作" aria-haspopup="menu" aria-expanded="false"></button>
+    </div>
+  </div>
+
+  <div class="dock">
+    <nav class="tabbar glass" id="tabbar" aria-label="视图">
+      <div class="tabs" role="tablist">
+        <button class="tab" role="tab" data-tab="trip" aria-selected="true" type="button"></button>
+        <button class="tab" role="tab" data-tab="map" aria-selected="false" type="button"></button>
+        <button class="tab" role="tab" data-tab="done" aria-selected="false" type="button"></button>
+      </div>
+      <span class="tab-ind" aria-hidden="true"><span class="tab-clone" id="tabClone"></span></span>
+    </nav>
+    <button class="fab glass" id="addFab" type="button" aria-label="添加地点"></button>
+  </div>
 </div>
 
 <div class="layer" id="layer" hidden>
@@ -108,11 +117,11 @@
   </section>
 </div>
 
-<div class="toast" id="toast" role="status" aria-live="polite"><span id="toastMsg"></span><button id="toastUndo" type="button" hidden>撤销</button></div>
+<div class="toast glass" id="toast" role="status" aria-live="polite"><span id="toastMsg"></span><button id="toastUndo" type="button" hidden>撤销</button></div>
 
 <!-- config.js 只包含公开的 Worker 地址；高德 Key 与安全码留在 Worker Secrets。 -->
 <script src="./config.js?v=20260911-turnstile1"></script>
 <script src="./api.js?v=20261012-v3"></script>
-<script src="./app.js?v=20261013-m3"></script>
+<script src="./app.js?v=20261230-lg1"></script>
 </body>
 </html>

@@ -284,7 +284,7 @@ function summarize(P) {
     if (r.dark > 0) warns.push({ key: 'leg:' + r.id, text: `前往${r.s.poi.name}时日落后驾驶 ${dur(r.dark)}` });
     if (r.overnight && !r.s.lodging) warns.push({ key: 'stop:' + r.id, text: `${r.s.poi.name}过夜，未订住宿` });
     const e1 = elevOf(r.s.poi), e0 = elevOf(r.from.s.poi);
-    if (e1 != null && e0 != null && e1 >= 3000 && e1 - e0 >= 800) warns.push({ key: 'stop:' + r.id, text: `${r.s.poi.name}海拔 ${fmtKm(e1)} m，比上一站高 ${fmtKm(e1 - e0)} m` });
+    if (e1 != null && e0 != null && e1 >= 3000 && e1 - e0 >= 800) warns.push({ key: 'stop:' + r.id, text: `${r.s.poi.name}海拔 ${fmtKm(e1)}\u00a0m，比上一站高 ${fmtKm(e1 - e0)}\u00a0m` });
   });
   const end = lastK === P[0] ? P[0].dep : lastK.arr;
   return { km, drive, legs, total, ds, warns, end, d0, days: dayOf(end) - d0 + 1, complete: complete && total > 0, failed, empty: false };
@@ -296,14 +296,14 @@ function buildRows(P) {
   const ensure = d => { if (cur !== d) { cur = d; rows.push({ type: 'day', key: 'day:' + d, d }); } };
   const o = P[0];
   ensure(o.day);
-  rows.push({ type: 'dep', key: 'dep:' + o.id, t: o.dep, name: o.s.poi.name, origin: true, day: o.day });
+  rows.push({ type: 'dep', key: 'dep:' + o.id, t: o.dep, name: o.s.poi.name, poi: o.s.poi, origin: true, day: o.day });
   let prevA = o;
   for (let i = 1; i < P.length; i++) {
     const r = P[i];
     if (r.skipped) { ensure(r.day); rows.push({ type: 'stop', key: 'stop:' + r.id, r, day: r.day }); continue; }
     if (prevA !== o && prevA.overnight) {
       const dd = dayOf(prevA.dep); ensure(dd);
-      rows.push({ type: 'dep', key: 'dep:' + prevA.id, t: prevA.dep, name: prevA.s.poi.name, day: dd });
+      rows.push({ type: 'dep', key: 'dep:' + prevA.id, t: prevA.dep, name: prevA.s.poi.name, poi: prevA.s.poi, day: dd });
     }
     ensure(r.day);
     rows.push({ type: 'leg', key: 'leg:' + r.id, r, day: r.day });
@@ -316,17 +316,78 @@ const findR = id => P.find(r => r.id === id);
 const stopIndex = id => S.stops.findIndex(s => s.id === id);
 const tripName = () => S.name || (S.stops.length ? `从${shortName(S.stops[0].poi)}出发` : '新行程');
 
-/* ================= header ================= */
+/* ================= sky & glass ================= */
 const app = $('#app');
+// 天色跟着正在看的站点走；同一组颜色也用在站点编辑里的日照卡片。
+function setSky(key) { if (key && app.dataset.ph !== key) app.dataset.ph = key; }
+// 分段条里的选中块：量出当前项的位置，滑过去。
+function slideTo(box, on) {
+  let s = box.querySelector('.slide');
+  const fresh = !s;
+  if (fresh) { s = h('span', { class: 'slide', 'aria-hidden': 'true' }); box.prepend(s); }
+  s.hidden = !on;
+  if (!on || !on.offsetWidth) return;
+  if (fresh) s.style.transition = 'none';
+  s.style.width = on.offsetWidth + 'px'; s.style.transform = `translateX(${on.offsetLeft}px)`;
+  if (fresh) { void s.offsetWidth; s.style.transition = ''; }
+}
+function centerIn(box, on) { if (on) box.scrollTo({ left: on.offsetLeft - box.clientWidth / 2 + on.offsetWidth / 2, behavior: RM.matches ? 'auto' : 'smooth' }); }
+// 按下时，玻璃从手指的位置亮起。
+document.addEventListener('pointerdown', e => {
+  const g = e.target.closest('.glass'); if (!g) return;
+  const r = g.getBoundingClientRect();
+  g.style.setProperty('--mx', (e.clientX - r.left) + 'px'); g.style.setProperty('--my', (e.clientY - r.top) + 'px');
+  g.classList.add('lit');
+  const off = () => { g.classList.remove('lit'); removeEventListener('pointerup', off); removeEventListener('pointercancel', off); };
+  addEventListener('pointerup', off); addEventListener('pointercancel', off);
+}, { passive: true });
+
+/* 边缘折射：按元素尺寸生成位移贴图，让玻璃边缘把背后的内容“弯”进来。
+   只有桌面 Chromium 能在 backdrop-filter 里用 SVG 滤镜；Safari 会接受语法但什么都不画，
+   所以按浏览器品牌判断，其余浏览器保留样式表里的模糊 + 高光。 */
+const LENS = !!(navigator.userAgentData && navigator.userAgentData.brands.some(b => b.brand === 'Chromium'))
+  && matchMedia('(hover:hover) and (pointer:fine)').matches
+  && !matchMedia('(prefers-reduced-transparency:reduce),(prefers-contrast:more)').matches;
+let lensDefs = null, lensN = 0;
+function lens(el, { blur = 5, sat = 1.7, bezel = 16, power = 46 } = {}) {
+  if (!LENS || !el) return;
+  if (!lensDefs) { document.body.insertAdjacentHTML('beforeend', '<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs></defs></svg>'); lensDefs = document.body.lastElementChild.firstElementChild; }
+  const id = 'lens' + (++lensN); let sig = '', t = null;
+  const build = () => {
+    const W = el.offsetWidth, H = el.offsetHeight, now = W + 'x' + H;
+    if (!W || !H || now === sig) return;
+    sig = now;
+    const k = W * H > 120000 ? .5 : 1, w = Math.max(2, Math.round(W * k)), ht = Math.max(2, Math.round(H * k));
+    const r = Math.min(parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0, W / 2, H / 2) * k, bz = Math.min(bezel * k, w / 2, ht / 2);
+    const cv = document.createElement('canvas'); cv.width = w; cv.height = ht;
+    const cx = cv.getContext('2d'), im = cx.createImageData(w, ht), px = im.data;
+    for (let y = 0, o = 0; y < ht; y++) for (let x = 0; x < w; x++, o += 4) {
+      // 圆角矩形到边缘的距离与外法线
+      const ax = x + .5 - w / 2, ay = y + .5 - ht / 2, qx = Math.abs(ax) - (w / 2 - r), qy = Math.abs(ay) - (ht / 2 - r);
+      let d, nx = 0, ny = 0;
+      if (qx > 0 && qy > 0) { const l = Math.hypot(qx, qy) || 1; d = r - l; nx = qx / l; ny = qy / l; }
+      else if (qx > qy) { d = r - qx; nx = 1; } else { d = r - qy; ny = 1; }
+      const u = Math.max(0, Math.min(1, 1 - d / bz)), m = u * u * u;
+      px[o] = 128 - Math.sign(ax) * nx * m * 127; px[o + 1] = 128 - Math.sign(ay) * ny * m * 127; px[o + 2] = 128; px[o + 3] = 255;
+    }
+    cx.putImageData(im, 0, 0);
+    const old = document.getElementById(id); if (old) old.remove();
+    lensDefs.insertAdjacentHTML('beforeend', `<filter id="${id}" x="0" y="0" width="${W}" height="${H}" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB"><feImage href="${cv.toDataURL()}" x="0" y="0" width="${W}" height="${H}" preserveAspectRatio="none" result="m"/><feDisplacementMap in="SourceGraphic" in2="m" scale="${power}" xChannelSelector="R" yChannelSelector="G"/></filter>`);
+    el.style.backdropFilter = `blur(${blur}px) url(#${id}) saturate(${sat})`;
+  };
+  new ResizeObserver(() => { clearTimeout(t); t = setTimeout(build, 120); }).observe(el);
+}
+
+/* ================= header ================= */
 function roll(el, text, dir = 1) {
   if (el.textContent === text) return;
   el.textContent = text;
   anim(el, [{ transform: `translateY(${dir * 50}%)`, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
 }
 function renderHeader() {
-  $('#tripName').textContent = tripName();
+  $('#tripName').textContent = $('#pillName').textContent = tripName();
   const d = dayOf(S.departAt);
-  $('#departChip').replaceChildren(icon('clock', 16), h('span', {}, h('strong', {}, `${md(d)} ${wk(d)} ${hm(S.departAt)}`), S.stops.length ? ` 从${S.stops[0].poi.name}出发` : ' 出发'), icon('chev', 16));
+  $('#departChip').replaceChildren(h('span', {}, h('strong', {}, `${md(d)} ${wk(d)} ${hm(S.departAt)}`), S.stops.length ? ` 从${S.stops[0].poi.name}出发` : ' 出发'), icon('chev', 16));
   $('#departChip').setAttribute('aria-label', `出发时间 ${md(d)} ${hm(S.departAt)}，点击修改`);
   const set = (id, text, muted) => { const el = $(id); el.classList.toggle('muted', !!muted); roll(el, text); };
   if (SUM.empty || !SUM.legs) {
@@ -337,22 +398,24 @@ function renderHeader() {
     if (SUM.complete) set('#stEnd', `${md(dayOf(SUM.end))} ${hm(SUM.end)}`);
     else set('#stEnd', SUM.failed ? '导航失败' : `导航中 ${SUM.legs}/${SUM.total}`, true);
   }
-  $('#sumLine').textContent = SUM.empty ? '添加出发地和目的地后显示' : !SUM.legs ? (SUM.failed ? '导航失败' : '导航中…')
-    : `${SUM.days}天 · ${fmtKm(SUM.km)} km · 驾驶 ${durShort(SUM.drive)} · ` + (SUM.complete ? `${md(dayOf(SUM.end))} ${hm(SUM.end)} 抵达` : SUM.failed ? '导航失败' : `导航中 ${SUM.legs}/${SUM.total}`);
+  $('#sumLine').textContent = SUM.empty ? '还没有出发地' : !SUM.legs ? (SUM.failed ? '导航失败' : SUM.total ? '导航中…' : '还没有目的地')
+    : `${SUM.days}天 · ${fmtKm(SUM.km)} km · ` + (SUM.complete ? durShort(SUM.drive) : SUM.failed ? '导航失败' : `导航中 ${SUM.legs}/${SUM.total}`);
   $('#undoBtn').disabled = !undoStack.length;
   renderDayChips();
 }
 function renderDayChips() {
   const c = $('#dayChips'), d0 = SUM.d0, btns = [];
   c.hidden = SUM.empty || !SUM.legs;
-  if (c.hidden) { fill(c, ); return; }
+  if (c.hidden) { fill(c); return; }
   if (UI.spyDay == null || UI.spyDay < d0 || UI.spyDay > d0 + SUM.days - 1) UI.spyDay = d0;
   for (let d = d0; d < d0 + SUM.days; d++) {
     const st = SUM.ds[d] || { drive: 0 };
     btns.push(h('button', { class: 'dchip press' + (st.drive > 480 ? ' long' : '') + (d === UI.spyDay ? ' on' : ''), type: 'button', 'data-day': d, style: { '--w': Math.min(100, st.drive / 600 * 100).toFixed(0) + '%' }, 'aria-label': `第${d - d0 + 1}天 ${md(d)}，驾驶${dur(st.drive)}`, onclick: () => scrollToDay(d) },
-      h('b', {}, `第${d - d0 + 1}天`), h('span', { class: 'mono' }, `${md(d)} ${wk(d)}`), h('i', {})));
+      h('b', {}, `第${d - d0 + 1}天`), h('span', { class: 'mono' }, md(d), h('em', {}, ' ' + wk(d))), h('i', {})));
   }
-  fill(c, ...btns);
+  // 选中块保留在原处，重画按钮时不会跳动。
+  fill(c, c.querySelector('.slide'), ...btns);
+  slideTo(c, c.querySelector('.dchip.on'));
 }
 
 /* ================= warnings ================= */
@@ -417,10 +480,15 @@ function updateRow(n, d, isNew) {
     n.querySelector('.pill').hidden = !(st.drive > 480);
   } else if (d.type === 'dep') {
     n.querySelector('.t').textContent = hm(d.t);
+    n.dataset.phase = phase(d.t, sun(d.poi.lon, d.poi.lat, dayOf(d.t))).key;
     n.querySelector('.dep-txt').textContent = `从${d.name}出发`;
   } else if (d.type === 'leg') {
     const r = d.r, sig = [r.legState, r.legErr, r.km, r.drive].join('|');
     if (n._sig !== sig) { n._sig = sig; n.querySelector('.leg-state').replaceChildren(...legStateNode(r)); }
+    // 驾驶段的颜色：从出发时的天色渐变到抵达时的天色
+    const a = r.from && r.from.s.poi, known = !r.unknown && a;
+    n.style.setProperty('--c0', known ? phase(r.from.dep, sun(a.lon, a.lat, dayOf(r.from.dep))).color : 'var(--line)');
+    n.style.setProperty('--c1', known ? r.ph.color : 'var(--line)');
     const w = n.querySelector('.leg-warn'); w.hidden = !(r.dark > 0); w.textContent = `日落后驾驶 ${dur(r.dark || 0)}`;
     n.querySelector('.leg-retry').hidden = r.legState !== 'error';
   } else {
@@ -428,6 +496,8 @@ function updateRow(n, d, isNew) {
     n.classList.toggle('skipped', !!r.skipped);
     n.classList.toggle('unknown', !!r.unknown);
     n.classList.toggle('is-sel', UI.sel === r.id);
+    n.classList.toggle('fin', !!r.last);
+    if (known) n.dataset.phase = r.ph.key; else delete n.dataset.phase;
     const tEl = n.querySelector('.time');
     const newArr = known ? r.arr : null;
     if (!isNew && !firstRender && n._arr != null && newArr != null && n._arr !== newArr) showDelta(n, newArr - n._arr, rippleK++);
@@ -496,8 +566,10 @@ function renderTimeline() {
   }
   const empty = !S.stops.length;
   $('#welcome').hidden = !empty;
-  $('#tlTools').hidden = empty || S.stops.length < 3;
-  $('#addBtn').hidden = empty;
+  $('#hero').hidden = empty;
+  $('#tlTools').hidden = empty;
+  $('#reorderBtn').hidden = S.stops.length < 3;
+  if (empty) paintArc();
   $('#foot').hidden = empty;
   firstRender = false;
 }
@@ -510,6 +582,19 @@ function renderSelection() {
   }
 }
 
+/* 空行程的插画：太阳从日出走到日落，圆点落在现在的时刻 */
+function paintArc() {
+  const now = mod(nowT()), sr = 390, ss = 1140, k = Math.max(0, Math.min(1, (now - sr) / (ss - sr)));
+  const at = t => [20 + 300 * t, 140 - Math.sin(Math.PI * t) * 112], pt = t => at(t).map(v => v.toFixed(1)).join(' ');
+  const path = (a, b) => 'M' + Array.from({ length: 41 }, (_, i) => pt(a + (b - a) * i / 40)).join('L');
+  const [x, y] = at(k), day = now > sr && now < ss;
+  $('#arc').innerHTML = `<defs><linearGradient id="arcG" gradientUnits="userSpaceOnUse" x1="20" x2="320" y1="0" y2="0"><stop offset="0" stop-color="${PH.dawn[1]}"/><stop offset=".3" stop-color="${PH.morning[1]}"/><stop offset=".5" stop-color="${PH.noon[1]}"/><stop offset=".76" stop-color="${PH.afternoon[1]}"/><stop offset="1" stop-color="${PH.golden[1]}"/></linearGradient></defs>`
+    + `<path class="hz" d="M0 140H340"/><path class="ds" d="${path(0, 1)}"/><path class="tr" stroke="url(#arcG)" d="${path(0, day ? Math.max(.01, k) : 1)}"/>`
+    + (day ? `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="24" fill="#FFB43C" opacity=".28"/><circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="13" fill="#FFB43C" stroke="#fff" stroke-width="3"/>` : '')
+    + '<text x="20" y="162">清晨到</text><text x="170" y="162" text-anchor="middle">正午到</text><text x="320" y="162" text-anchor="end">日落前到</text>';
+  setSky(phase(nowT(), { sr, ss }).key);
+}
+
 /* swipe-to-reveal on stop cards */
 const ACT_W = 148;
 let openSwipe = null;
@@ -519,6 +604,7 @@ function setSwipe(sw, open) {
   card.style.transform = open ? `translateX(${-ACT_W}px)` : '';
   sw.style.setProperty('--reveal', open ? 1 : 0);
   sw.classList.toggle('open', open);
+  if (!open) setTimeout(() => { if (!sw.classList.contains('open')) sw.classList.remove('moving'); }, 420);
   acts.inert = !open;
   if (open) { if (openSwipe && openSwipe !== sw) setSwipe(openSwipe, false); openSwipe = sw; buzz(6); }
   else if (openSwipe === sw) openSwipe = null;
@@ -535,7 +621,7 @@ function bindSwipe(sw, card, id) {
     if (sx == null || e.pointerId !== pid) return;
     const mx = e.clientX - sx, my = e.clientY - sy;
     if (!mode) {
-      if (Math.abs(mx) > 8 && Math.abs(mx) > Math.abs(my) * 1.2) { mode = 'swipe'; try { card.setPointerCapture(pid); } catch (er) {} if (openSwipe && openSwipe !== sw) setSwipe(openSwipe, false); card.style.transition = 'none'; }
+      if (Math.abs(mx) > 8 && Math.abs(mx) > Math.abs(my) * 1.2) { mode = 'swipe'; try { card.setPointerCapture(pid); } catch (er) {} if (openSwipe && openSwipe !== sw) setSwipe(openSwipe, false); card.style.transition = 'none'; sw.classList.add('moving'); }
       else if (Math.abs(my) > 8) { sx = null; return; }
       else return;
     }
@@ -593,7 +679,7 @@ function select(id) {
   renderSelection();
   if (WIDE.matches) renderInspector(true); else openSheet('stop');
 }
-function deselect() { UI.sel = null; renderSelection(); if (WIDE.matches) renderInspector(true); }
+function deselect() { UI.sel = null; renderSelection(); if (WIDE.matches) renderInspector(true); syncScroll(); }
 
 /* ================= editor (sheet on phone, inspector on desktop) ================= */
 let ED = null;
@@ -668,6 +754,7 @@ function updateEditor() {
     if (sameStop) roll(ED.arr, t, -1); else ED.arr.textContent = t;
     ED.phase.style.setProperty('--c', r.ph.color); ED.phase.lastChild.textContent = r.ph.label;
     ED.bar.style.background = skyGradient(r.sun);
+    ED.sunbox.dataset.ph = r.ph.key; setSky(r.ph.key);
     const a = mod(r.arr) / 14.4;
     let b = a;
     if (r.dep != null) b = dayOf(r.dep) === r.day ? mod(r.dep) / 14.4 : 100;
@@ -730,7 +817,7 @@ function toggleLodging() { const s = curStop(); if (!s) return; buzz(6); mutate(
 /* ================= sheet ================= */
 const layer = $('#layer'), scrim = $('#scrim'), sheet = $('#sheet'), sheetBody = $('#sheetBody');
 let sheetMode = null, sheetOpen = false, sheetOpts = {}, restoreFocus = null, closeTimer = null, sheetCleanup = null;
-const sheetTf = (open, dlg) => dlg ? (open ? 'translate(-50%,-50%) scale(1)' : 'translate(-50%,-50%) scale(.96)') : (open ? 'translateY(0)' : 'translateY(100%)');
+const sheetTf = (open, dlg) => dlg ? (open ? 'translate(-50%,-50%) scale(1)' : 'translate(-50%,-50%) scale(.94)') : (open ? 'translateY(0)' : 'translateY(calc(100% + 24px))');
 function openSheet(mode, opts) {
   if (sheetCleanup) { sheetCleanup(); sheetCleanup = null; }
   sheetMode = mode; sheetOpts = opts || {};
@@ -758,7 +845,7 @@ function closeSheet() {
   sheet.style.transform = sheetTf(false, dlg); if (dlg) sheet.style.opacity = '0'; scrim.style.opacity = '0';
   app.inert = false; sheetMode = null;
   closeTimer = setTimeout(() => { if (!sheetOpen) { layer.hidden = true; fill(sheetBody, ); } }, RM.matches ? 0 : 440);
-  if (m === 'stop' && !WIDE.matches) { UI.sel = null; renderSelection(); }
+  if (m === 'stop' && !WIDE.matches) { UI.sel = null; renderSelection(); syncScroll(); }
   if (restoreFocus && document.contains(restoreFocus) && !restoreFocus.closest('[inert]')) restoreFocus.focus({ preventScroll: true });
 }
 scrim.addEventListener('click', closeSheet);
@@ -1023,7 +1110,7 @@ function startDrag(e, li, grip) {
 }
 
 /* ================= map: AMap JS when available, SVG sketch as fallback ================= */
-let mapMode = 'svg', amapState = 'idle', AM = null, PROJ = null, lastFitSig = '';
+let mapMode = 'svg', amapState = 'idle', AM = null, lastFitSig = '';
 const mapVisible = () => WIDE.matches || UI.tab === 'map';
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 // 跟随页面实际生效的深浅色，而不是只看系统设置。
@@ -1039,28 +1126,22 @@ function pinList() {
 }
 const pinDim = r => UI.mapDay != null && r.day !== UI.mapDay;
 const pinTap = r => () => { if (r.i === 0) openSheet('depart'); else select(r.id); };
-function sizeMap() {
-  const wrap = $('#mapWrap'), map = $('#map');
-  if (mapMode === 'amap') {
-    map.style.width = '100%';
-    map.style.height = Math.max(240, wrap.clientHeight) + 'px';
-    return wrap.clientWidth;
-  }
-  if (!PROJ) return 0;
-  let w = wrap.clientWidth, ht = w * PROJ.H / PROJ.W;
-  const ch = wrap.clientHeight; if (ch && ht > ch) { ht = ch; w = ht * PROJ.W / PROJ.H; }
-  map.style.width = Math.floor(w) + 'px'; map.style.height = Math.floor(ht) + 'px';
-  return w;
+// 地图铺满整屏，路线只排在没被悬浮控件挡住的区域里。
+function mapInsets() {
+  const m = $('#paneMap').getBoundingClientRect(), dock = $('#mapDock').getBoundingClientRect();
+  const b = (dock.height ? m.bottom - dock.top : 60) + 34;
+  if (WIDE.matches) return { t: 84, r: m.right - $('#inspector').getBoundingClientRect().left + 40, b, l: $('#paneTrip').getBoundingClientRect().right - m.left + 40 };
+  return { t: $('#top').getBoundingClientRect().bottom - m.top + 62, r: 40, b, l: 40 };
 }
 function renderMap(draw) {
   if (!mapVisible()) return;
   const map = $('#map');
-  map.hidden = !S.stops.length;
+  map.hidden = $('#mapNote').hidden = !S.stops.length;
   if (!S.stops.length) { renderMapDays(); return; }
   if (amapState === 'idle') {
     amapState = 'loading'; $('#mapLoading').hidden = false;
     API.loadAmap().then(A => {
-      mapMode = 'amap'; map.classList.add('is-amap'); sizeMap();
+      mapMode = 'amap'; map.classList.add('is-amap');
       AM = { A, map: new A.Map($('#amap'), { viewMode: '2D', zoom: 5, zooms: [3, 15], resizeEnable: true, showLabel: true, mapStyle: isDark() ? 'amap://styles/dark' : 'amap://styles/whitesmoke' }), ov: [] };
       amapState = 'ready'; lastFitSig = '';
       // 地图初始化完成前缩放不生效，完成后再按路线缩放一次。
@@ -1072,9 +1153,9 @@ function renderMap(draw) {
       renderMap(true);
     }).finally(() => { $('#mapLoading').hidden = true; });
   }
-  if (mapMode === 'amap') { sizeMap(); renderAmap(true); } else renderSvgMap(draw);
-  $('#mapNote').textContent = amapState === 'failed' ? '示意图 · 高德地图暂不可用' : '示意图';
   renderMapDays();
+  if (mapMode === 'amap') renderAmap(true); else renderSvgMap(draw);
+  $('#mapNote').textContent = amapState === 'failed' ? '示意图，高德地图暂不可用' : '示意图';
 }
 function renderAmap(fit) {
   if (!AM) return;
@@ -1098,71 +1179,87 @@ function renderAmap(fit) {
   });
   map.add(ov); AM.ov = ov;
   const sig = UI.mapDay + '|' + pinList().map(o => ptKey(o.r.s.poi)).join(';');
-  if (fit && sig !== lastFitSig) { lastFitSig = sig; map.setFitView(fitOv.length ? fitOv : ov, false, WIDE.matches ? [56, 48, 48, 48] : [72, 36, UI.mapDay != null ? 84 : 36, 36]); }
+  if (fit && sig !== lastFitSig) { lastFitSig = sig; const p = mapInsets(); map.setFitView(fitOv.length ? fitOv : ov, false, [p.t, p.b, p.l, p.r]); }
 }
 function project(pts) {
   let a = Infinity, b = -Infinity, c = Infinity, d = -Infinity;
   pts.forEach(p => { a = Math.min(a, p.lon); b = Math.max(b, p.lon); c = Math.min(c, p.lat); d = Math.max(d, p.lat); });
   if (b - a < 0.6) { a -= 0.3; b += 0.3; } if (d - c < 0.6) { c -= 0.3; d += 0.3; }
+  const box = $('#map'), W = box.clientWidth || 1, H = box.clientHeight || 1, i = mapInsets();
   const midLat = (c + d) / 2, midLon = (a + b) / 2, k = Math.cos(midLat * Math.PI / 180);
-  const w = (b - a) * k, ht = d - c, W = 1000;
-  const H = Math.round(W * Math.max(0.58, Math.min(1.05, ht / w * 1.05)));
-  const s = Math.min(W * 0.84 / w, H * 0.78 / ht);
-  return { W, H, a, b, c, d, xy: p => [W / 2 + (p.lon - midLon) * k * s, H / 2 - (p.lat - midLat) * s] };
+  const s = Math.min(Math.max(60, W - i.l - i.r) / ((b - a) * k), Math.max(60, H - i.t - i.b) / (d - c));
+  const cx = (i.l + W - i.r) / 2, cy = (i.t + H - i.b) / 2;
+  return { W, H, i, xy: p => [cx + (p.lon - midLon) * k * s, cy - (p.lat - midLat) * s], lon: x => midLon + (x - cx) / k / s, lat: y => midLat - (y - cy) / s };
+}
+// 没有底图时把地名直接标在圆点旁：依次试右、左、下、上，放不下就只在选中时显示。
+function placeLabels(pins, i, W, H) {
+  const hit = (a, b) => a[0] < b[2] && a[2] > b[0] && a[1] < b[3] && a[3] > b[1];
+  const taken = pins.map(p => [p.x - 17, p.y - 17, p.x + 17, p.y + 17]);
+  pins.forEach(p => {
+    const w = p.name.length * 13 + 4, spots = { r: [p.x + 20, p.y - 9, p.x + 20 + w, p.y + 9], l: [p.x - 20 - w, p.y - 9, p.x - 20, p.y + 9], b: [p.x - w / 2, p.y + 18, p.x + w / 2, p.y + 36], t: [p.x - w / 2, p.y - 36, p.x + w / 2, p.y - 18] };
+    for (const k in spots) {
+      const s = spots[k];
+      if (s[0] < i.l - 34 || s[2] > W - i.r + 34 || s[1] < i.t - 40 || s[3] > H - i.b + 24 || taken.some(t => hit(s, t))) continue;
+      p.spot = k; taken.push(s); break;
+    }
+  });
 }
 function renderSvgMap(draw) {
-  const act = P.filter(r => !r.skipped);
-  PROJ = project(act.map(r => r.s.poi));
-  const px = sizeMap() || 1, k = PROJ.W / px, W = PROJ.W, H = PROJ.H;
+  const act = P.filter(r => !r.skipped), pj = project(act.map(r => r.s.poi)), { W, H } = pj;
+  const span = pj.lon(W) - pj.lon(0), step = span > 24 ? 5 : span > 8 ? 2 : span > 3 ? 1 : .5;
   let g = '';
-  for (let lon = Math.floor(PROJ.a - 3); lon <= Math.ceil(PROJ.b + 3); lon++) { const [x] = PROJ.xy({ lon, lat: PROJ.c }); g += `<path class="g-line" stroke-width="${k}" d="M${x.toFixed(1)} 0V${H}"/>`; }
-  for (let lat = Math.floor(PROJ.c - 3); lat <= Math.ceil(PROJ.d + 3); lat++) { const [, y] = PROJ.xy({ lon: PROJ.a, lat }); g += `<path class="g-line" stroke-width="${k}" d="M0 ${y.toFixed(1)}H${W}"/>`; }
+  for (let v = Math.ceil(pj.lon(0) / step) * step; v <= pj.lon(W); v += step) g += `<path class="g-line" d="M${pj.xy({ lon: v, lat: 0 })[0].toFixed(1)} 0V${H}"/>`;
+  for (let v = Math.ceil(pj.lat(H) / step) * step; v <= pj.lat(0); v += step) g += `<path class="g-line" d="M0 ${pj.xy({ lon: 0, lat: v })[1].toFixed(1)}H${W}"/>`;
   let legs = '';
   act.forEach((r, i) => {
     if (!i || r.unknown) return;
     let dd;
-    if (r.poly && r.poly.length >= 2) dd = 'M' + r.poly.map(p => PROJ.xy({ lon: p[0], lat: p[1] }).map(v => v.toFixed(1)).join(' ')).join('L');
+    if (r.poly && r.poly.length >= 2) dd = 'M' + r.poly.map(p => pj.xy({ lon: p[0], lat: p[1] }).map(v => v.toFixed(1)).join(' ')).join('L');
     else {
-      const [x1, y1] = PROJ.xy(r.from.s.poi), [x2, y2] = PROJ.xy(r.s.poi);
-      const len = Math.hypot(x2 - x1, y2 - y1) || 1, sg = i % 2 ? 1 : -1;
+      const [x1, y1] = pj.xy(r.from.s.poi), [x2, y2] = pj.xy(r.s.poi), sg = i % 2 ? 1 : -1;
       dd = `M${x1.toFixed(1)} ${y1.toFixed(1)}Q${((x1 + x2) / 2 - sg * (y2 - y1) * 0.08).toFixed(1)} ${((y1 + y2) / 2 + sg * (x2 - x1) * 0.08).toFixed(1)} ${x2.toFixed(1)} ${y2.toFixed(1)}`;
     }
     const dim = pinDim(r) ? ' dim' : '';
-    legs += `<path class="leg-h${dim}" pathLength="100" stroke-width="${7 * k}" stroke-linejoin="round" d="${dd}"/><path class="leg-l${dim}${r.id === UI.sel ? ' hot' : ''}" data-id="${r.id}" pathLength="100" stroke-width="${3.5 * k}" stroke-linejoin="round" d="${dd}"/>`;
+    legs += `<path class="leg-h${dim}" pathLength="100" d="${dd}"/><path class="leg-l${dim}${r.id === UI.sel ? ' hot' : ''}" data-id="${r.id}" pathLength="100" d="${dd}"/>`;
   });
   const svg = $('#mapSvg');
-  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.setAttribute('preserveAspectRatio', 'none');
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
   svg.innerHTML = g + legs;
-  $('#pins').replaceChildren(...pinList().map(o => {
-    const r = o.r, [x, y] = PROJ.xy(r.s.poi);
-    return h('button', { class: 'pin' + (r.id === UI.sel ? ' on' : '') + (r.overnight ? ' night' : '') + (pinDim(r) ? ' dim' : ''), type: 'button', 'data-id': r.id, style: { left: (x / W * 100).toFixed(2) + '%', top: (y / H * 100).toFixed(2) + '%' }, 'aria-label': `${o.lbl} ${r.s.poi.name}`, onclick: pinTap(r) },
-      o.lbl.split('/')[0], h('span', { class: 'pl' }, r.s.poi.name));
+  const pins = pinList().map(o => { const [x, y] = pj.xy(o.r.s.poi); return { o, x, y, name: o.r.s.poi.name }; });
+  placeLabels(pins, pj.i, W, H);
+  $('#pins').replaceChildren(...pins.map(({ o, x, y, name, spot }) => {
+    const r = o.r;
+    return h('button', { class: 'pin' + (r.id === UI.sel ? ' on' : '') + (r.overnight ? ' night' : '') + (pinDim(r) ? ' dim' : ''), type: 'button', 'data-id': r.id, style: { left: x.toFixed(1) + 'px', top: y.toFixed(1) + 'px' }, 'aria-label': `${o.lbl} ${name}`, onclick: pinTap(r) },
+      String(+o.lbl.split('/')[0]), h('span', { class: 'pl' + (spot ? ` fit ${spot}` : '') }, name));
   }));
   if (draw && !RM.matches) {
     $$('#mapSvg .leg-h, #mapSvg .leg-l').forEach((p, i) => {
       p.style.strokeDasharray = '100';
-      anim(p, [{ strokeDashoffset: 100 }, { strokeDashoffset: 0 }], { duration: 420, delay: Math.floor(i / 2) * 80, easing: 'ease-in-out', fill: 'backwards' });
+      const a = anim(p, [{ strokeDashoffset: 100 }, { strokeDashoffset: 0 }], { duration: 420, delay: Math.floor(i / 2) * 80, easing: 'ease-in-out', fill: 'backwards' });
+      if (a) a.onfinish = () => { p.style.strokeDasharray = ''; };
     });
     $$('#pins .pin').forEach((p, i) => anim(p, [{ transform: 'translate(-50%,-50%) scale(0)' }, { transform: 'translate(-50%,-50%) scale(1.15)' }, { transform: 'translate(-50%,-50%) scale(1)' }], { duration: 380, delay: 120 + i * 80, easing: 'ease-out', fill: 'backwards' }));
   }
 }
+let mapDaysSig = '';
 function renderMapDays() {
-  const show = !SUM.empty && SUM.legs;
-  $('#mapDays').hidden = !show; $('#dayList').hidden = !show;
-  if (!show) { $('#mapDayCard').hidden = true; return; }
+  const show = !!(!SUM.empty && SUM.legs), dock = $('#mapDock'), box = $('#mapDays'), card = $('#mapDayCard');
+  dock.hidden = !show;
+  if (!show) return;
   const d0 = SUM.d0;
-  const mk = (d, label) => h('button', { class: 'mchip press', type: 'button', 'aria-pressed': String(UI.mapDay === d), onclick: () => { UI.mapDay = UI.mapDay === d ? null : d; buzz(4); renderMap(false); } }, label);
-  const chips = [mk(null, '全部')];
-  for (let d = d0; d < d0 + SUM.days; d++) chips.push(mk(d, `第${d - d0 + 1}天`));
-  $('#mapDays').replaceChildren(...chips);
-  const card = $('#mapDayCard');
+  if (UI.mapDay != null && (UI.mapDay < d0 || UI.mapDay >= d0 + SUM.days)) UI.mapDay = null;
+  const sig = d0 + '|' + SUM.days;
+  if (sig !== mapDaysSig) {
+    mapDaysSig = sig;
+    const mk = (d, label) => h('button', { class: 'mchip', type: 'button', 'data-day': d == null ? '' : d, onclick: () => { UI.mapDay = UI.mapDay === d ? null : d; buzz(4); renderMap(false); } }, label);
+    fill(box, box.querySelector('.slide'), mk(null, '全部'), ...Array.from({ length: SUM.days }, (_, j) => mk(d0 + j, `第${j + 1}天`)));
+  }
   card.hidden = UI.mapDay == null;
-  if (UI.mapDay != null) { const st = SUM.ds[UI.mapDay] || { drive: 0, km: 0 }; card.textContent = `第${UI.mapDay - d0 + 1}天 · ${md(UI.mapDay)} ${wk(UI.mapDay)} · ` + (st.drive ? `驾驶 ${dur(st.drive)} · ${fmtKm(st.km)} km` : '休整'); }
-  $('#dayList').replaceChildren(...Array.from({ length: SUM.days }, (_, j) => {
-    const d = d0 + j, st = SUM.ds[d] || { drive: 0, km: 0 };
-    return h('button', { class: 'day-line', type: 'button', onclick: () => { UI.mapDay = d; renderMap(false); $('#paneMap').scrollTo({ top: 0, behavior: RM.matches ? 'auto' : 'smooth' }); } },
-      h('b', {}, `第${j + 1}天 `, h('span', { class: 'mono' }, `${md(d)} ${wk(d)}`)), h('span', {}, st.drive ? `驾驶 ${dur(st.drive)} · ${fmtKm(st.km)} km` : '休整'));
-  }));
+  if (UI.mapDay != null) { const st = SUM.ds[UI.mapDay] || { drive: 0, km: 0 }; card.textContent = `${md(UI.mapDay)} ${wk(UI.mapDay)} · ` + (st.drive ? `驾驶 ${dur(st.drive)} · ${fmtKm(st.km)} km` : '休整'); }
+  let on = null;
+  $$('.mchip', box).forEach(b => { const x = b.dataset.day === String(UI.mapDay ?? ''); b.setAttribute('aria-pressed', String(x)); if (x) on = b; });
+  slideTo(box, on); centerIn(box, on);
+  $('#map').style.setProperty('--map-clear', Math.max(0, mapInsets().b - 28) + 'px');
 }
 function applyMapTheme() { if (AM) AM.map.setMapStyle(isDark() ? 'amap://styles/dark' : 'amap://styles/whitesmoke'); if (mapVisible()) renderMap(false); }
 DARK.addEventListener('change', applyMapTheme);
@@ -1199,7 +1296,7 @@ function buildOverview(c) {
   } }, '重新获取');
   const status = SUM.complete ? `${SUM.legs} 段导航已算好` : SUM.failed ? `${SUM.failed} 段导航获取失败` : `导航计算中 ${SUM.legs}/${SUM.total}`;
   const nodes = [
-    h('div', { class: 'ov-head' }, h('h2', {}, '行程总览'), h('p', {}, SUM.legs ? `${SUM.days}天 · ${fmtKm(SUM.km)} km · 驾驶 ${dur(SUM.drive)}` + (SUM.complete ? ` · ${md(dayOf(SUM.end))} ${hm(SUM.end)} 抵达终点` : '') : '添加目的地后计算')),
+    h('div', { class: 'ov-head' }, h('h2', {}, '行程总览'), h('p', {}, SUM.legs ? `${SUM.days}天 · ${fmtKm(SUM.km)} km · 驾驶 ${dur(SUM.drive)}` + (SUM.complete ? ` · ${md(dayOf(SUM.end))} ${hm(SUM.end)} 抵达` : '') : '添加目的地后计算')),
     h('section', { class: 'panel status' }, h('span', { class: 'okdot' }, icon(SUM.complete ? 'check' : 'refresh', 18)),
       h('div', { class: 'stack', style: { flex: '1' } }, h('h3', {}, SUM.total ? status : '还没有目的地')),
       SUM.total ? refetch : null)
@@ -1240,18 +1337,19 @@ function setTab(t) {
   const dir = TABS.indexOf(t) > TABS.indexOf(UI.tab) ? 1 : -1;
   UI.tab = t; app.dataset.tab = t; buzz(4);
   TABS.forEach(x => $(PANE[x]).classList.toggle('is-active', x === t));
-  $$('.tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
-  $('#tabInd').style.transform = `translateX(${TABS.indexOf(t) * 100}%)`;
+  $$('.tabs .tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+  $('#tabbar').style.setProperty('--i', TABS.indexOf(t));
   app.classList.remove('collapsed');
+  app.classList.toggle('stuck', t === 'trip' && $('#paneTrip').scrollTop > stuckAt());
   if (t === 'map') renderMap(true);
   if (t === 'done') renderDone();
   anim($(PANE[t]), [{ opacity: 0, transform: `translateX(${dir * 14}px)` }, { opacity: 1, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
 }
 function scrollToDay(d) {
   if (!WIDE.matches && UI.tab !== 'trip') setTab('trip');
-  const pane = $('#paneTrip'), row = Array.from(tl.children).find(n => !n.classList.contains('row-day') && +n.dataset.day === d);
+  const pane = $('#paneTrip'), row = Array.from(tl.children).find(n => n.classList.contains('row-day') && n.dataset.key && +n.dataset.day === d);
   if (!row) return;
-  const top = row.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - 58;
+  const top = row.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - stripBottom() + 6;
   pane.scrollTo({ top: Math.max(0, top), behavior: RM.matches ? 'auto' : 'smooth' });
   buzz(4);
 }
@@ -1269,6 +1367,30 @@ function jumpTo(key) {
     setTimeout(() => target.classList.remove('pulse'), 1400);
   });
 }
+const strip = $('#dayChips');
+const stripTop = () => parseFloat(getComputedStyle(strip).top) || 0;
+const stripBottom = () => stripTop() + strip.offsetHeight;
+// 按天切换条开始吸顶的滚动位置
+const stuckAt = () => strip.hidden ? 90 : Math.max(8, $('#hero').offsetTop + $('#hero').offsetHeight + 16 - stripTop() - 1);
+function syncScroll() {
+  const pane = $('#paneTrip'), y = pane.scrollTop;
+  if (WIDE.matches || UI.tab === 'trip') app.classList.toggle('stuck', y > stuckAt());
+  const box = pane.getBoundingClientRect(), ref = box.top + (strip.hidden ? 60 : stripBottom()) + 52, mid = box.top + box.height * .42;
+  let day = null, ph = null;
+  for (const n of tl.children) {
+    if (n.classList.contains('row-day') || n.dataset.day == null || !n.dataset.key) continue;
+    const b = n.getBoundingClientRect().bottom;
+    if (day == null && b > ref) day = +n.dataset.day;
+    if (n.dataset.phase) { ph = n.dataset.phase; if (b > mid) break; }   // 天色取屏幕中部的那一站
+  }
+  if (!UI.sel) setSky(ph);
+  if (day != null && day !== UI.spyDay) {
+    UI.spyDay = day;
+    $$('.dchip', strip).forEach(b => b.classList.toggle('on', +b.dataset.day === day));
+    const on = strip.querySelector('.dchip.on');
+    slideTo(strip, on); centerIn(strip, on);
+  }
+}
 (() => {
   const pane = $('#paneTrip');
   let lastY = 0, ticking = false;
@@ -1276,25 +1398,59 @@ function jumpTo(key) {
     if (ticking) return; ticking = true;
     requestAnimationFrame(() => {
       ticking = false;
-      const y = pane.scrollTop, dy = y - lastY;
+      const y = pane.scrollTop, dy = y - lastY, end = pane.scrollHeight - pane.clientHeight;
       if (!WIDE.matches) {
-        if (y < 30) app.classList.remove('collapsed');
-        else if (dy > 6 && y > 90) app.classList.add('collapsed');
-        else if (dy < -12) app.classList.remove('collapsed');
+        if (y <= stuckAt() || y > end - 40) app.classList.remove('collapsed');
+        else if (dy > 5) app.classList.add('collapsed');
+        else if (dy < -10) app.classList.remove('collapsed');
       }
       lastY = y;
       closeSwipe();
-      const ref = pane.getBoundingClientRect().top + 70;
-      let day = null;
-      for (const n of tl.children) { if (n.classList.contains('row-day') || n.dataset.day == null || !n.dataset.key) continue; if (n.getBoundingClientRect().bottom > ref) { day = +n.dataset.day; break; } }
-      if (day != null && day !== UI.spyDay) {
-        UI.spyDay = day;
-        $$('#dayChips .dchip').forEach(b => b.classList.toggle('on', +b.dataset.day === day));
-        const on = $('#dayChips .dchip.on');
-        if (on) { const c = $('#dayChips'); c.scrollTo({ left: on.offsetLeft - c.clientWidth / 2 + on.offsetWidth / 2, behavior: RM.matches ? 'auto' : 'smooth' }); }
-      }
+      syncScroll();
     });
   }, { passive: true });
+  // 切换条自身变宽变窄（收起右上角按钮）后，选中块重新对齐。
+  new ResizeObserver(() => slideTo(strip, strip.querySelector('.dchip.on'))).observe(strip);
+})();
+
+$('#paneDone').addEventListener('scroll', e => app.classList.toggle('under', e.target.scrollTop > 24), { passive: true });
+
+/* 标签栏：点按切换，也可以按住选中块左右拖，松手停在最近的一项 */
+(() => {
+  const bar = $('#tabbar');
+  let d = null, block = false;
+  const pos = x => { const r = bar.getBoundingClientRect(), w = (r.width - 8) / 3; return Math.max(-.12, Math.min(2.12, (x - r.left - 4) / w - .5)); };
+  bar.addEventListener('pointerdown', e => {
+    if (e.button || app.classList.contains('collapsed')) return;
+    d = { id: e.pointerId, x: e.clientX, on: false, i: TABS.indexOf(UI.tab) };
+  });
+  bar.addEventListener('pointermove', e => {
+    if (!d || e.pointerId !== d.id) return;
+    if (!d.on) {
+      if (Math.abs(e.clientX - d.x) < 7) return;
+      d.on = true; try { bar.setPointerCapture(d.id); } catch (er) {}
+      bar.classList.add('drag');
+    }
+    const p = pos(e.clientX), n = Math.max(0, Math.min(2, Math.round(p)));
+    bar.style.setProperty('--i', p.toFixed(3));
+    if (n !== d.i) { d.i = n; buzz(4); }
+  });
+  const end = e => {
+    if (!d || e.pointerId !== d.id) return;
+    const x = d; d = null;
+    if (!x.on) return;
+    block = true; setTimeout(() => { block = false; }, 60);
+    bar.classList.remove('drag');
+    void bar.offsetWidth;
+    if (e.type === 'pointerup' && TABS[x.i] !== UI.tab) setTab(TABS[x.i]);
+    else bar.style.setProperty('--i', TABS.indexOf(UI.tab));
+  };
+  bar.addEventListener('pointerup', end); bar.addEventListener('pointercancel', end);
+  // 收起时只剩一颗按钮，点它是展开而不是切换。
+  bar.addEventListener('click', e => {
+    if (block || app.classList.contains('collapsed')) { e.stopPropagation(); e.preventDefault(); if (!block) { app.classList.remove('collapsed'); buzz(4); } }
+  }, true);
+  bar.addEventListener('focusin', e => { if (e.target.matches(':focus-visible')) app.classList.remove('collapsed'); });
 })();
 
 /* ================= toast & menu ================= */
@@ -1332,10 +1488,11 @@ function openMenu() {
     has ? item('restore', '新建空白行程', newTrip) : null,
     item('theme', themeLabel(), cycleTheme));
   document.body.append(menu);
-  menu.style.top = (r.bottom + 8) + 'px';
+  menu.style.top = (r.bottom + 10) + 'px';
   menu.style.right = Math.max(12, innerWidth - r.right) + 'px';
   btn.setAttribute('aria-expanded', 'true');
-  anim(menu, [{ opacity: 0, transform: 'scale(.94) translateY(-4px)' }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  // 从按钮的位置长出来
+  anim(menu, [{ opacity: 0, transform: 'translateY(-34px) scale(.2)' }, { opacity: 1, offset: .35 }, { opacity: 1, transform: 'none' }], { duration: 420, easing: 'cubic-bezier(.3,1.32,.45,1)' });
   menu.querySelector('button').focus({ preventScroll: true });
 }
 function closeMenu() { if (!menu) return; menu.remove(); menu = null; $('#moreBtn').setAttribute('aria-expanded', 'false'); }
@@ -1344,6 +1501,7 @@ function cycleTheme() {
   const r = document.documentElement, t = r.dataset.theme, next = t === 'dark' ? 'light' : t === 'light' ? null : 'dark';
   if (next) r.dataset.theme = next; else delete r.dataset.theme;
   try { next ? localStorage.setItem('roadbook.theme', next) : localStorage.removeItem('roadbook.theme'); } catch (e) {}
+  syncMode();
   applyMapTheme();
   toast(themeLabel());
 }
@@ -1773,12 +1931,8 @@ function buildShare() {
 async function drawPoster(opt) {
   const W = 1080, M = 64, IW = W - M * 2;
   const C = { bg: '#F2F3EE', card: '#FFFFFF', ink: '#15191E', ink2: '#3B424B', ink3: '#5C636D', line: '#DCDFD7', accent: '#B4640F', warnBg: '#FFF4E2', warnInk: '#7A4306', nightBg: '#E6E9F3', nightInk: '#283353', route: '#2F6FD1', mapBg: '#E3E7DE' };
-  const SERIF = '"Noto Serif SC","Songti SC",serif', SANS = '"Noto Sans SC","PingFang SC","Microsoft YaHei",sans-serif', MONO = '"DM Mono",ui-monospace,Menlo,monospace';
+  const SANS = '-apple-system,"PingFang SC","HarmonyOS Sans SC","MiSans","Noto Sans SC","Microsoft YaHei",sans-serif', SERIF = SANS, MONO = 'ui-rounded,' + SANS;
   const rows = buildRows(P), d0 = SUM.d0;
-  const allText = [tripName(), itineraryText(), '时光路书天数里程驾驶最终抵达需要留意夜宿已安排住宿尚未标记日落后驾驶路线与时长来自高德驾车导航不含休息与临时路况分享码AI总评', opt.ai ? [opt.ai.headline, opt.ai.overview].join('') : '', SUM.warns.map(w => w.text).join('')].join('');
-  if (document.fonts && document.fonts.load) {
-    await Promise.all([`700 64px ${SERIF}`, `400 24px ${SANS}`, `700 30px ${SANS}`, `500 30px ${MONO}`].map(f => document.fonts.load(f, allText).catch(() => {})));
-  }
   const mctx = document.createElement('canvas').getContext('2d');
   const wrap = (text, font, maxW) => {
     mctx.font = font; const out = []; let line = '';
@@ -1925,13 +2079,18 @@ function renderAll() {
   if (sheetMode === 'reorder' && !dragging) renderReorder();
   renderPreviewBar();
   ensureElevations();
+  if (S.stops.length) syncScroll();
 }
 $('#undoBtn').append(icon('undo', 20));
 $('#shareBtn').append(icon('share', 20));
 $('#moreBtn').append(icon('more', 20));
-$('#reorderBtn').append(icon('reorder', 16), '调整顺序');
+$('#reorderBtn').append(icon('reorder', 18), '调整顺序');
 $('#addBtn').append(icon('plus', 18), '添加地点');
-$$('.tab').forEach(b => { const t = b.dataset.tab; b.append(icon(t === 'trip' ? 'list' : t === 'map' ? 'map' : 'overview', 22), t === 'trip' ? '行程' : t === 'map' ? '地图' : '总览'); b.addEventListener('click', () => setTab(t)); });
+const tabFace = t => [icon(t === 'trip' ? 'list' : t === 'map' ? 'map' : 'overview', 24), t === 'trip' ? '行程' : t === 'map' ? '地图' : '总览'];
+$$('.tab').forEach(b => { b.append(...tabFace(b.dataset.tab)); b.addEventListener('click', () => setTab(b.dataset.tab)); });
+$('#tabClone').append(...TABS.map(t => h('span', { class: 'tab' }, ...tabFace(t))));
+$('#addFab').append(icon('plus', 26));
+$('#addFab').addEventListener('click', () => openSheet('add'));
 $('#undoBtn').addEventListener('click', undo);
 $('#moreBtn').addEventListener('click', openMenu);
 $('#departChip').addEventListener('click', () => openSheet('depart'));
@@ -1953,16 +2112,18 @@ WIDE.addEventListener('change', () => {
   if (w === wasWide) return;
   wasWide = w;
   if (sheetOpen) closeSheet();
-  app.classList.remove('collapsed');
+  app.classList.remove('collapsed', 'stuck');
   if (!w) { $('#inspector').replaceChildren(); UI.sel = null; renderSelection(); renderDone(); }
   renderInspector(false);
   if (mapVisible()) renderMap(false);
 });
 let rz = 0;
-addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (mapVisible()) { if (mapMode === 'amap') sizeMap(); else renderMap(false); } }); });
+addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (mapVisible()) renderMap(false); syncScroll(); }); });
 
 renderAll();
 if (WIDE.matches) renderMap(true);
+lens($('.top-actions')); lens($('#mapDock'));
+if (WIDE.matches) { lens($('#paneTrip'), { blur: 16, bezel: 26, power: 70 }); lens($('#inspector'), { blur: 16, bezel: 26, power: 70 }); }
 if (migratedNotice) save();
 bootShared();
 })();
