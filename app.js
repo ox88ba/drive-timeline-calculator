@@ -46,10 +46,11 @@ function springStop(el) {
   return { x: p.x + (q.x - p.x) * (f - i), v: p.v };
 }
 // 手指速度取最近 80 毫秒的平均值；停住再松手时速度为 0。
+// 时间用 event.timeStamp（手指动的时刻）。用处理到事件的时刻，页面一卡速度就会算成 0，甩了也没反应。
 function tracker() {
   let q = [];
-  return { add(p) { const t = performance.now(); q.push([t, p]); while (q.length > 2 && t - q[0][0] > 80) q.shift(); },
-    v() { const t = performance.now(), a = q[0], b = q[q.length - 1]; return !a || t - b[0] > 90 || b[0] - a[0] < 4 ? 0 : (b[1] - a[1]) / (b[0] - a[0]); } };
+  return { add(p, t) { q.push([t, p]); while (q.length > 2 && t - q[0][0] > 80) q.shift(); },
+    v(t) { const a = q[0], b = q[q.length - 1]; return !a || t - b[0] > 90 || b[0] - a[0] < 4 ? 0 : (b[1] - a[1]) / (b[0] - a[0]); } };
 }
 // 超出边界后越拉越沉。
 const rubber = (d, dim = 260) => d * .55 * dim / (dim + .55 * d);
@@ -687,15 +688,15 @@ function bindSwipe(sw, card, id) {
     let x = d.base + e.clientX - d.x;
     if (x > 0) x = rubber(x, 120);
     if (x < -ACT_W) x = -ACT_W - rubber(-ACT_W - x, 160);
-    d.now = x; d.tr.add(e.clientX);
+    d.now = x; d.tr.add(e.clientX, e.timeStamp);
     card.style.transform = swipeTf(x);
     sw.style.setProperty('--reveal', Math.min(1, Math.max(0, -x / ACT_W)).toFixed(3));
   });
-  const end = () => {
+  const end = e => {
     const x = d; d = null;
     if (!x || !x.on) return;
     suppress = true; setTimeout(() => { suppress = false; }, 60);
-    const v = x.tr.v(), at = x.now ?? x.base;
+    const v = x.tr.v(e.timeStamp), at = x.now ?? x.base;
     setSwipe(sw, at + v * 160 < -ACT_W / 2, at, v);
   };
   card.addEventListener('pointerup', end);
@@ -985,16 +986,16 @@ function fillSheet() {
    动画途中按住就停，松手按位置加速度决定收起还是弹回。 */
 (() => {
   let d = null, tb = null;
-  const begin = y => { const cur = springStop(sheet); d = { y0: y, base: cur ? cur.x : 0, y: cur ? cur.x : 0, h: sheet.offsetHeight, tr: tracker() }; scrim.style.transition = 'none'; move(y); };
-  const move = y => {
+  const begin = (y, t) => { const cur = springStop(sheet); d = { y0: y, base: cur ? cur.x : 0, y: cur ? cur.x : 0, h: sheet.offsetHeight, tr: tracker() }; scrim.style.transition = 'none'; move(y, t); };
+  const move = (y, t) => {
     let p = d.base + y - d.y0;
     if (p < 0) p = -rubber(-p, 120);
-    d.y = p; d.tr.add(y);
+    d.y = p; d.tr.add(y, t);
     sheet.style.transform = sheetTf(p); scrim.style.opacity = String(Math.max(0, Math.min(1, 1 - p / d.h)));
   };
-  const end = () => {
+  const end = t => {
     if (!d) return;
-    const x = d, v = x.tr.v(); d = null;
+    const x = d, v = x.tr.v(t); d = null;
     scrim.style.transition = '';
     if (v > -.1 && (x.y + v * 220 > x.h * .4 || (v > .5 && x.y > 16))) closeSheet(x.y, v);
     else { scrim.style.opacity = '1'; springTo(sheet, x.y, 0, v, { k: 320, c: 30, tf: sheetTf }); }
@@ -1003,16 +1004,16 @@ function fillSheet() {
   let pid = null;
   sheet.addEventListener('pointerdown', e => {
     if (!phone() || e.button || !e.target.closest('.grab,[data-drag]') || e.target.closest('button,input,a')) return;
-    pid = e.pointerId; begin(e.clientY);
+    pid = e.pointerId; begin(e.clientY, e.timeStamp);
     try { sheet.setPointerCapture(pid); } catch (er) {}
   });
-  sheet.addEventListener('pointermove', e => { if (d && e.pointerId === pid) move(e.clientY); });
-  const up = e => { if (e.pointerId === pid) { pid = null; end(); } };
+  sheet.addEventListener('pointermove', e => { if (d && e.pointerId === pid) move(e.clientY, e.timeStamp); });
+  const up = e => { if (e.pointerId === pid) { pid = null; end(e.timeStamp); } };
   sheet.addEventListener('pointerup', up); sheet.addEventListener('pointercancel', up);
   // 内容区：浏览器一旦开始滚动就收不回来，所以在第一下移动时就要判断。
   sheetBody.addEventListener('touchstart', e => {
     const t = e.touches[0];
-    tb = phone() && e.touches.length === 1 && !e.target.closest('[data-drag],.ruler,.step,.grip,input,.poster') ? { x: t.clientX, y: t.clientY, on: false } : null;
+    tb = phone() && e.touches.length === 1 && !e.target.closest('[data-drag],.ruler,.step,.grip,input,.poster') ? { x: t.clientX, y: t.clientY, t: e.timeStamp, on: false } : null;
   }, { passive: true });
   sheetBody.addEventListener('touchmove', e => {
     if (!tb) return;
@@ -1021,11 +1022,12 @@ function fillSheet() {
       if (dy <= 0 || Math.abs(dx) > dy || sheetBody.scrollTop > 0 || !e.cancelable) { if (Math.hypot(dx, dy) > 3) tb = null; return; }
       e.preventDefault();
       if (dy < 5) return;
-      tb.on = true; begin(t.clientY);
+      // 从越过 5px 的那一点算起：页面卡顿时几次移动会合并成一次，直接用当前位置就丢了位移
+      tb.on = true; begin(tb.y + 5, tb.t);
     }
-    e.preventDefault(); move(t.clientY);
+    e.preventDefault(); move(t.clientY, e.timeStamp);
   }, { passive: false });
-  const tend = () => { const on = tb && tb.on; tb = null; if (on) end(); };
+  const tend = e => { const on = tb && tb.on; tb = null; if (on) end(e.timeStamp); };
   sheetBody.addEventListener('touchend', tend); sheetBody.addEventListener('touchcancel', tend);
 })();
 function sheetHead(title, sub) {
@@ -1250,7 +1252,7 @@ function startDrag(e, li, grip) {
 }
 
 /* ================= map: AMap JS when available, SVG sketch as fallback ================= */
-let mapMode = 'svg', amapState = 'idle', AM = null, lastFitSig = '';
+let mapMode = 'svg', amapState = 'idle', AM = null, lastFitSig = '', mapSlow = false;
 const mapVisible = () => WIDE.matches || UI.tab === 'map';
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 // 跟随页面实际生效的深浅色，而不是只看系统设置。
@@ -1279,25 +1281,54 @@ function renderMap(draw) {
   map.hidden = $('#mapNote').hidden = !S.stops.length;
   if (!S.stops.length) { renderMapDays(); return; }
   if (amapState === 'idle') {
-    amapState = 'loading'; $('#mapLoading').hidden = false;
-    API.loadAmap().then(A => {
-      mapMode = 'amap'; map.classList.add('is-amap');
-      AM = { A, map: new A.Map($('#amap'), { viewMode: '2D', zoom: 5, zooms: [3, 15], resizeEnable: true, showLabel: true, mapStyle: isDark() ? 'amap://styles/dark' : 'amap://styles/whitesmoke' }), ov: [] };
-      amapState = 'ready'; lastFitSig = '';
-      // 地图初始化完成前缩放不生效，完成后再按路线缩放一次。
-      AM.map.on('complete', () => { lastFitSig = ''; if (mapVisible()) renderAmap(true); });
-      renderMap(false);
+    amapState = 'loading'; mapSlow = false;
+    // 多数时候很快就好，不必先闪一下示意图；网络慢才用示意图垫着。
+    const slow = setTimeout(() => { mapSlow = true; $('#mapLoading').hidden = false; renderMap(true); }, 700);
+    API.loadAmap().then(async A => {
+      // 加载途中切走了：容器没有尺寸，等下次打开再建
+      if (!mapVisible()) { amapState = 'idle'; return; }
+      map.classList.add('is-amap');
+      const m = new A.Map($('#amap'), Object.assign({ viewMode: '2D', zooms: [3, 15], resizeEnable: true, showLabel: true, mapStyle: isDark() ? 'amap://styles/dark' : 'amap://styles/whitesmoke' }, startView()));
+      // 底图画好才露出来；等不到 complete 事件时，2.5 秒后照常显示。
+      await new Promise(ok => { const t = setTimeout(ok, 2500); m.on('complete', () => { clearTimeout(t); ok(); }); });
+      AM = { A, map: m, ov: [] }; mapMode = 'amap'; amapState = 'ready'; lastFitSig = '';
+      renderMap(true);
     }).catch(err => {
-      amapState = 'failed';
+      amapState = 'failed'; AM = null; mapMode = 'svg'; map.classList.remove('is-amap', 'shown');
       console.warn('高德地图加载失败，使用示意图', err);
       renderMap(true);
-    }).finally(() => { $('#mapLoading').hidden = true; });
+    }).finally(() => { clearTimeout(slow); $('#mapLoading').hidden = true; });
   }
   renderMapDays();
-  if (mapMode === 'amap') renderAmap(true); else renderSvgMap(draw);
+  if (mapMode === 'amap') renderAmap(true, draw); else if (amapState !== 'loading' || mapSlow) { map.classList.add('sketch'); renderSvgMap(draw); }
   $('#mapNote').textContent = amapState === 'failed' ? '示意图，高德地图暂不可用' : '示意图';
 }
-function renderAmap(fit) {
+// 按路线算出地图的初始中心和缩放。不给的话，高德会先显示北京，再滑到路线上。
+function startView() {
+  const m = $('#map'), W = m.clientWidth, H = m.clientHeight, i = mapInsets(), rad = Math.PI / 180;
+  const pts = P.filter(r => !r.skipped && !pinDim(r)).map(r => r.s.poi);
+  const xs = pts.map(p => p.lon / 360 + .5), ys = pts.map(p => { const s = Math.sin(p.lat * rad); return .5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI); });
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const fit = Math.min(Math.max(60, W - i.l - i.r) / (x1 - x0 || 1e-9), Math.max(60, H - i.t - i.b) / (y1 - y0 || 1e-9)) / 256;
+  const zoom = Math.max(3, Math.min(15, Math.floor(Math.log2(fit)))), px = 256 * 2 ** zoom;
+  const x = (x0 + x1) / 2 - (i.l - i.r) / 2 / px, y = (y0 + y1) / 2 - (i.t - i.b) / 2 / px;
+  return { zoom, center: [(x - .5) * 360, Math.atan(Math.sinh(Math.PI * (1 - 2 * y))) / rad] };
+}
+let fitRun = 0;
+// now：打开地图页时用，直接到位再露出来；否则平滑移过去（在地图上按天切换时）。list 为空表示取景不变。
+function fitAmap(list, now, run = ++fitRun, tries = 0) {
+  if (!AM || run !== fitRun) return;
+  const box = $('#map'), el = $('#amap'), z = AM.map.getSize && AM.map.getSize();
+  if (now) {
+    // 从别的页面切回来时，高德可能过一两帧才量到新尺寸，这时取景和显示都会偏，先等一下
+    const late = z && tries < 12 && (Math.abs(z.width - el.clientWidth) > 1 || Math.abs(z.height - el.clientHeight) > 1);
+    if (late || list) box.classList.remove('shown');
+    if (late) { requestAnimationFrame(() => fitAmap(list, now, run, tries + 1)); return; }
+  }
+  if (list) { const p = mapInsets(); AM.map.setFitView(list, !!now, [p.t, p.b, p.l, p.r]); }
+  if (!box.classList.contains('shown')) requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add('shown')));
+}
+function renderAmap(fit, now) {
   if (!AM) return;
   const { A, map } = AM;
   map.remove(AM.ov);
@@ -1319,7 +1350,9 @@ function renderAmap(fit) {
   });
   map.add(ov); AM.ov = ov;
   const sig = UI.mapDay + '|' + pinList().map(o => ptKey(o.r.s.poi)).join(';');
-  if (fit && sig !== lastFitSig) { lastFitSig = sig; const p = mapInsets(); map.setFitView(fitOv.length ? fitOv : ov, false, [p.t, p.b, p.l, p.r]); }
+  if (!fit) return;
+  const moved = sig !== lastFitSig; lastFitSig = sig;
+  if (moved || now) fitAmap(moved ? (fitOv.length ? fitOv : ov) : null, now);
 }
 /* 示意图的取景：k 是缩放，x/y 是平移。拖动、双指、滚轮和按天筛选都只改这三个数。 */
 const MV = { k: 1, x: 0, y: 0, pins: [], raf: 0, sig: '' };
@@ -1391,7 +1424,7 @@ function fitDay() {
       MV.x += cx - g.cx; MV.y += cy - g.cy; g.cx = cx; g.cy = cy;
     } else {
       if (!g.on) { if (Math.hypot(p.x - g.x, p.y - g.y) < 6) return; g.on = true; g.x = p.x; g.y = p.y; }
-      MV.x = g.vx + p.x - g.x; MV.y = g.vy + p.y - g.y; g.tx.add(p.x); g.ty.add(p.y);
+      MV.x = g.vx + p.x - g.x; MV.y = g.vy + p.y - g.y; g.tx.add(p.x, e.timeStamp); g.ty.add(p.y, e.timeStamp);
     }
     pts.forEach((_, id) => { try { m.setPointerCapture(id); } catch (er) {} });
     m.classList.add('grabbing'); clampView(); drawView(false);
@@ -1407,7 +1440,7 @@ function fitDay() {
       return;
     }
     block = true; setTimeout(() => { block = false; }, 60);
-    let vx = x.two ? 0 : x.tx.v(), vy = x.two ? 0 : x.ty.v(), t0 = performance.now();
+    let vx = x.two ? 0 : x.tx.v(e.timeStamp), vy = x.two ? 0 : x.ty.v(e.timeStamp), t0 = performance.now();
     const coast = t => {
       const dt = Math.min(40, Math.max(0, t - t0)); t0 = t;
       MV.x += vx * dt; MV.y += vy * dt; vx *= .996 ** dt; vy *= .996 ** dt;
@@ -1606,6 +1639,8 @@ function setTab(t) {
   if (UI.tab === t) return;
   const dir = TABS.indexOf(t) > TABS.indexOf(UI.tab) ? 1 : -1;
   tabY[UI.tab] = SC.y;
+  // 换页时底色直接换，不渐变，免得状态栏和地址栏后面留下上一页的颜色
+  root.classList.add('snap'); requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('snap')));
   UI.tab = t; app.dataset.tab = root.dataset.tab = t; buzz(4);
   TABS.forEach(x => $(PANE[x]).classList.toggle('is-active', x === t));
   $$('.tabs .tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
@@ -1655,7 +1690,8 @@ function syncScroll() {
   const y = SC.y;
   root.classList.toggle('deep', !WIDE.matches && y > innerHeight * .5);
   if (!WIDE.matches && UI.tab !== 'trip') { app.classList.remove('stuck'); return; }
-  app.classList.toggle('stuck', y > stuckAt());
+  // 手机上提前一个按钮的高度让位，切换条不会从右上角按钮下面穿过
+  app.classList.toggle('stuck', y > stuckAt() - (WIDE.matches ? 0 : $('#top').offsetHeight + 4));
   if (UI.dayLock) return;
   const ref = SC.top + (strip.hidden ? 60 : stripBottom()) + 52;
   for (const n of tl.children) {

@@ -19,7 +19,7 @@
   --warn-bg:rgba(255,235,200,.88); --warn-ink:#6B3A00;
   --ok-bg:rgba(38,150,80,.16); --ok-ink:#14602D; --ok:#2A9D54; --danger:#B3231A; --on-danger:#FFFFFF;
  
-  --route:#0A6CF0; --route-halo:#FFFFFF; --map-bg:#E6EBE3; --map-grid:#D3DACF;
+  --route:#0A6CF0; --route-halo:#FFFFFF; --map-bg:#F0F0F0; --map-grid:#E1E3E6;
   --scrim:rgba(18,26,40,.22); --pulse:rgba(226,88,20,.5);
   /* 玻璃材质 */
   --g-fill:rgba(255,255,255,.58); --g-thick:rgba(247,249,252,.80); --g-side:rgba(246,249,252,.70);
@@ -88,6 +88,7 @@ html,body{margin:0;background-color:var(--page)}
 /* 页面底色也是 Safari 状态栏后面的颜色：顶部带天色，往下滚动后回到中性灰，弹层打开时一起变暗 */
 html{--top:color-mix(in srgb,var(--sky1) 58%,var(--bg));--page:var(--top);transition:background-color .3s}
 body{transition:background-color .3s}
+html.snap,html.snap body{transition:none}
 html.deep{--page:var(--bg)}
 html[data-tab="map"]{--page:var(--map-bg)}
 html.sheet-up{--page:color-mix(in srgb,var(--top) 78%,#121A28)}
@@ -258,13 +259,14 @@ h1{font-size:34px;line-height:1.18;font-weight:750;letter-spacing:-.01em;padding
 .arc .ds{fill:none;stroke:var(--line-2);stroke-width:2;stroke-dasharray:1 7;stroke-linecap:round}
 
 /* ---------- 地图 ---------- */
-/* 地图页比屏幕高出 --lead，进入时滚到 --lead 处并固定：多出的这一截正好落在状态栏后面。
+/* 地图页比屏幕上下各多出一截，进入时滚到 --lead 处并固定：上面一截落在状态栏后面，下面一截（--tail）落在地址栏后面。
    放在网页起点以上（负的 top）不行，Safari 不画那里。 */
-.pane-map{--lead:100px;height:calc(100vh + var(--lead));height:calc(100lvh + var(--lead))}
+.pane-map{--lead:100px;--tail:100px;height:calc(100vh + var(--lead) + var(--tail));height:calc(100lvh + var(--lead) + var(--tail))}
 html[data-tab="map"] :is(.top,.dock,.map-dock){touch-action:none}
-.map{position:absolute;inset:0;background:linear-gradient(var(--map-grid) 1px,transparent 1px) 0 0/96px 96px,linear-gradient(90deg,var(--map-grid) 1px,transparent 1px) 0 0/96px 96px,var(--map-bg);overflow:hidden;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
+.map{position:absolute;inset:0;isolation:isolate;background:var(--map-bg);overflow:hidden;touch-action:none;cursor:grab;-webkit-user-select:none;user-select:none}
 .map.grabbing{cursor:grabbing}
-.map.is-amap{background:var(--map-bg);cursor:auto}
+.map.sketch{background:linear-gradient(var(--map-grid) 1px,transparent 1px) 0 0/96px 96px,linear-gradient(90deg,var(--map-grid) 1px,transparent 1px) 0 0/96px 96px,var(--map-bg)}
+.map.shown{cursor:auto}
 .map svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 .leg-h,.leg-l{vector-effect:non-scaling-stroke}
 .leg-h{stroke:var(--route-halo);stroke-width:9;fill:none;stroke-linecap:round;stroke-linejoin:round;transition:opacity .3s}
@@ -284,13 +286,15 @@ html[data-tab="map"] :is(.top,.dock,.map-dock){touch-action:none}
 .pin .pl.t{left:50%;top:auto;bottom:calc(100% + 2px);transform:translateX(-50%)}
 .pin .pl.fit,.pin.on .pl,.pin:hover .pl,.pin:focus-visible .pl{opacity:1}
 .amap{position:absolute;inset:0;display:none}
-.map.is-amap .amap{display:block}
-.map.is-amap svg,.map.is-amap #pins{display:none}
+/* 高德地图取好景之后（.shown）才淡入，盖在示意图上面 */
+.map.is-amap .amap{display:block;z-index:5;opacity:0;pointer-events:none}
+.map.shown .amap{opacity:1;pointer-events:auto;transition:opacity .3s}
+.map.shown svg,.map.shown #pins{visibility:hidden;transition:visibility 0s .3s}
 [data-mode="dark"] :is(.pin,.apin):not(.on){background:#E9EEF4;color:#10151C}
 /* 高德的标志与版权信息必须可见：抬到底部悬浮条上方 */
 .amap .amap-logo,.amap .amap-copyright{bottom:var(--map-clear,0px)!important}
 .map-note,.map-loading{position:absolute;z-index:5;left:50%;transform:translateX(-50%);top:calc(var(--lead) + var(--stick) + 58px);font-size:12.5px;color:var(--ink-3);white-space:nowrap}
-.map.is-amap~.map-note{display:none}
+.map:not(.sketch)~.map-note,.map.shown~.map-note{display:none}
 .map-loading{display:inline-flex;align-items:center;gap:8px;height:34px;padding:0 14px;border-radius:999px;background:var(--solid);color:var(--ink-2);box-shadow:0 3px 12px rgba(16,28,48,.16)}
 .map-loading:not([hidden])~.map-note{display:none}
 .map-dock{position:fixed;z-index:6;left:20px;right:20px;bottom:calc(max(16px,var(--sab)) + 72px);max-width:580px;margin:0 auto;padding:4px;border-radius:24px;overflow:hidden}
@@ -538,6 +542,8 @@ a.btn{text-decoration:none}
 
 /* ---------- 桌面：全屏地图，两侧悬浮玻璃栏 ---------- */
 @media (max-width:999px){
+  html[data-tab="map"] .app{background:var(--map-bg)}
+  html[data-tab="map"] .sky{display:none}
   #addBtn,#shareBtn{display:none}   /* 分享在“⋯”菜单和总览页里 */
 }
 @media (max-width:359px){
