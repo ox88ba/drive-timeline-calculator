@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <title>时光路书</title>
-  <link rel="stylesheet" href="./app.css?v=20261230-lg1">
+  <link rel="stylesheet" href="./app.css?v=20261230-lg2">
   <script>
   // 首屏绘制前确定深浅色：手动选择优先，否则跟随系统。样式只认 data-mode。
   (function () {
@@ -17,20 +17,18 @@
 </head>
 <body>
 <div class="app" id="app" data-tab="trip">
-  <div class="sky" aria-hidden="true"></div>
+  <div class="sky" data-sky data-ph="morning" aria-hidden="true"></div>
 
   <div class="panes">
-    <section class="pane pane-trip is-active" id="paneTrip" aria-label="行程时间轴">
+    <section class="pane pane-trip is-active" id="paneTrip" data-sky data-ph="morning" aria-label="行程时间轴">
       <div class="pane-inner">
-        <div class="edge-top" aria-hidden="true"><i></i></div>
+        <div class="edge-top" aria-hidden="true"><i data-sky data-ph="morning"></i></div>
         <header class="hero" id="hero">
           <h1 id="tripName">新行程</h1>
-          <button class="depart-chip press" id="departChip" type="button"></button>
-          <div class="stats" aria-label="行程摘要">
-            <div class="stat"><strong id="stDays">—</strong><span>天数</span></div>
-            <div class="stat"><strong id="stKm">—</strong><span>公里</span></div>
-            <div class="stat"><strong id="stDrive">—</strong><span>驾驶</span></div>
-            <div class="stat"><strong id="stEnd">—</strong><span>最终抵达</span></div>
+          <div class="route" role="group" aria-label="行程摘要">
+            <button class="rt-end press" id="departChip" type="button"></button>
+            <div class="rt-mid"><span id="stDays"></span><i aria-hidden="true"></i><span><span id="stKm"></span><span id="stDrive"></span></span></div>
+            <div class="rt-end rt-r"><small id="endDate"></small><strong id="stEnd">—</strong><span class="rt-n" id="endName"></span></div>
           </div>
         </header>
         <section class="welcome" id="welcome" hidden>
@@ -43,7 +41,7 @@
             <button class="btn btn-ghost press" id="openCode" type="button">打开分享码</button>
           </div>
         </section>
-        <nav class="daychips glass" id="dayChips" aria-label="按天跳转"></nav>
+        <nav class="daychips glass" id="dayChips" data-sky data-ph="morning" aria-label="按天跳转"></nav>
         <section class="pvbar" id="previewBar" hidden>
           <div class="stack"><b id="pvTitle"></b><span id="pvNote"></span></div>
           <div class="pv-acts" id="pvActs">
@@ -82,10 +80,11 @@
       <div class="pane-inner" id="doneInner"></div>
     </section>
 
-    <aside class="inspector" id="inspector" aria-label="站点详情与总览"></aside>
+    <aside class="inspector" id="inspector" data-sky data-ph="morning" aria-label="站点详情与总览"></aside>
   </div>
 
-  <div class="edge-bot" aria-hidden="true"></div>
+  <div class="edge-bot" data-sky data-ph="morning" aria-hidden="true"></div>
+  <div class="edge-done" data-sky data-ph="morning" aria-hidden="true"></div>
 
   <div class="top" id="top">
     <div class="title-pill glass" id="titlePill"><b id="pillName"></b><span id="sumLine"></span></div>
@@ -122,6 +121,6 @@
 <!-- config.js 只包含公开的 Worker 地址；高德 Key 与安全码留在 Worker Secrets。 -->
 <script src="./config.js?v=20260911-turnstile1"></script>
 <script src="./api.js?v=20261012-v3"></script>
-<script src="./app.js?v=20261230-lg1"></script>
+<script src="./app.js?v=20261230-lg2"></script>
 </body>
 </html>
