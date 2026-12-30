@@ -458,26 +458,15 @@ function roll(el, text, dir = 1) {
 function renderHeader() {
   $('#tripName').textContent = $('#pillName').textContent = tripName();
   const d = dayOf(S.departAt);
-  const dep = $('#departChip'), at = `${md(d)} ${wk(d)}`;
-  if (!dep.firstChild) dep.append(h('small', {}, h('span', {}), icon('chev', 13)), h('strong', {}), h('span', { class: 'rt-n' }));
-  dep.querySelector('small span').textContent = at; roll(dep.querySelector('strong'), hm(S.departAt));
-  dep.lastChild.textContent = S.stops.length ? S.stops[0].poi.name : '出发';
   $('#departChip').setAttribute('aria-label', `出发时间 ${md(d)} ${hm(S.departAt)}，点击修改`);
-  const set = (id, text, muted) => { const el = $(id); el.classList.toggle('muted', !!muted); roll(el, text); };
-  const fin = !SUM.empty && SUM.complete ? P.filter(r => !r.skipped).pop() : null;
-  $('#endDate').textContent = fin ? `${md(dayOf(SUM.end))} ${wk(dayOf(SUM.end))}` : '抵达';
-  $('#endName').textContent = fin ? fin.s.poi.name : '';
-  if (SUM.empty || !SUM.legs) {
-    set('#stDays', '', true); set('#stKm', '', true); set('#stDrive', '', true);
-    set('#stEnd', SUM.total ? (SUM.failed ? '导航失败' : '导航中…') : '—', true);
-  } else {
-    set('#stDays', SUM.days + '天'); set('#stKm', `${fmtKm(SUM.km)} km`); set('#stDrive', '驾驶 ' + durShort(SUM.drive));
-    if (SUM.complete) set('#stEnd', hm(SUM.end));
-    else set('#stEnd', SUM.failed ? '导航失败' : `导航中 ${SUM.legs}/${SUM.total}`, true);
-  }
+  roll($('#stDep'), `${md(d)} ${hm(S.departAt)}`);
+  const ok = !SUM.empty && SUM.complete, end = $('#stEnd');
+  end.classList.toggle('muted', !ok); $('#endWord').hidden = !ok;
+  roll(end, ok ? `${md(dayOf(SUM.end))} ${hm(SUM.end)}` : SUM.failed ? '导航失败' : SUM.legs ? `导航中 ${SUM.legs}/${SUM.total}` : SUM.total ? '导航中…' : '—');
+  roll($('#stSum'), SUM.empty || !SUM.legs ? '' : `${SUM.days}天 · ${fmtKm(SUM.km)} km · 驾驶 ${dur(SUM.drive)}`);
   $('#sumLine').textContent = SUM.empty ? '还没有出发地' : !SUM.legs ? (SUM.failed ? '导航失败' : SUM.total ? '导航中…' : '还没有目的地')
     : `${SUM.days}天 · ${fmtKm(SUM.km)} km · ` + (SUM.complete ? durShort(SUM.drive) : SUM.failed ? '导航失败' : `导航中 ${SUM.legs}/${SUM.total}`);
-  $('#undoBtn').disabled = !undoStack.length;
+  $('#undoBtn').disabled = !undoStack.length; app.classList.toggle('can-undo', !!undoStack.length);
   renderDayChips();
 }
 function renderDayChips() {
@@ -488,8 +477,8 @@ function renderDayChips() {
   for (let d = d0; d < d0 + SUM.days; d++) {
     const st = SUM.ds[d] || { drive: 0 };
     const todo = SUM.acts.filter(x => x.day === d).length;
-    btns.push(h('button', { class: 'dchip press' + (todo ? ' todo' : '') + (st.drive > DAY_LONG ? ' long' : '') + (d === UI.spyDay ? ' on' : ''), type: 'button', 'data-day': d, style: { '--w': Math.min(100, st.drive / 600 * 100).toFixed(0) + '%' }, 'aria-label': `第${d - d0 + 1}天 ${md(d)}，驾驶${dur(st.drive)}` + (todo ? `，${todo} 件事要处理` : ''), onclick: () => scrollToDay(d) },
-      h('b', {}, `第${d - d0 + 1}天`), h('span', { class: 'mono' }, md(d), h('em', {}, ' ' + wk(d))), h('i', {})));
+    btns.push(h('button', { class: 'dchip press' + (todo ? ' todo' : '') + (d === UI.spyDay ? ' on' : ''), type: 'button', 'data-day': d, 'aria-label': `第${d - d0 + 1}天 ${md(d)}，驾驶${dur(st.drive)}` + (todo ? `，${todo} 件事要处理` : ''), onclick: () => scrollToDay(d) },
+      h('b', {}, `第${d - d0 + 1}天`)));
   }
   // 选中块保留在原处，重画按钮时不会跳动。
   fill(c, c.querySelector('.slide'), ...btns);
@@ -515,24 +504,25 @@ let firstRender = true, rippleK = 0;
 function createRow(d) {
   let n;
   if (d.type === 'day') {
-    n = h('div', { class: 'row-day' }, h('div', { class: 'day-l' }, h('h3', {}), h('span', { class: 'day-date mono' })), h('div', { class: 'day-r' }, h('span', { class: 'day-stats' }), h('span', { class: 'pill warn' }, '偏长')));
-  } else if (d.type === 'dep') {
-    n = h('div', { class: 'row row-dep' }, h('span', { class: 't' }), h('span', { class: 'ring' }), h('div', { class: 'dep-body' }, h('span', { class: 'dep-txt' })));
+    n = h('div', { class: 'row-day' }, h('div', { class: 'day-l' }, h('h3', {}), h('span', { class: 'day-date' })), h('p', { class: 'day-sub' }));
   } else if (d.type === 'leg') {
+    // 整行都能点：在这一段中间插入地点
     const id = d.r.id;
-    n = h('div', { class: 'row row-leg' }, h('span', {}), h('span', {}), h('div', { class: 'leg-body' },
-      h('span', { class: 'leg-state' }), h('span', { class: 'pill warn leg-warn' }),
-      h('button', { class: 'leg-retry press', type: 'button', onclick: () => { const r = findR(id); if (r && r.legKey) retryLeg(r.legKey); } }, '重试'),
-      h('button', { class: 'leg-add press', type: 'button', 'aria-label': '在这里插入地点', title: '在这里插入地点', onclick: () => openSheet('add', { at: stopIndex(id) }) }, icon('plus', 16))));
+    n = h('div', { class: 'row row-leg' }, h('div', { class: 'leg-body' },
+      h('button', { class: 'leg-add', type: 'button', 'aria-label': '在这里插入地点', title: '在这里插入地点', onclick: () => openSheet('add', { at: stopIndex(id) }) }, icon('plus', 16)),
+      h('span', { class: 'leg-state' }),
+      h('button', { class: 'leg-retry press', type: 'button', onclick: () => { const r = findR(id); if (r && r.legKey) retryLeg(r.legKey); } }, '重试')));
   } else {
     const id = d.r.id;
     const skipB = h('button', { class: 'sa sa-skip', type: 'button', onclick: () => { closeSwipe(); toggleSkip(id); } }, icon('skip', 18), h('span', {}, '跳过'));
     const delB = h('button', { class: 'sa sa-del', type: 'button', onclick: () => { closeSwipe(); removeStop(id); } }, icon('trash', 18), '删除');
     const acts = h('div', { class: 'swipe-acts', inert: true }, skipB, delB);
     const card = h('button', { class: 'card', type: 'button' },
-      h('span', { class: 'name' }), h('span', { class: 'card-meta' }, h('span', { class: 'sub' }), h('span', { class: 'lodge' }, '未订住宿')));
+      h('span', { class: 'tcol' }, h('span', { class: 'time' }), h('span', { class: 'till' }), h('span', { class: 'delta', hidden: true })),
+      h('span', { class: 'dot' }),
+      h('span', { class: 'what' }, h('span', { class: 'name' }), h('span', { class: 'sub' })));
     const sw = h('div', { class: 'swipe' }, acts, card);
-    n = h('div', { class: 'row row-stop' }, h('div', { class: 'tcol' }, h('span', { class: 'time' }), h('span', { class: 'delta', hidden: true })), h('span', { class: 'dot' }), sw);
+    n = h('div', { class: 'row row-stop' }, sw);
     bindSwipe(sw, card, id);
   }
   n.dataset.key = d.key;
@@ -543,7 +533,7 @@ function legStateNode(r) {
   if (r.legState === 'error') return [icon('alert', 16), h('span', { class: 'leg-err' }, r.legErr || '导航获取失败')];
   if (r.legState === 'waiting') return ['等待导航'];
   if (r.legState === 'queued') return [h('i', { class: 'spin', 'aria-hidden': 'true' }), '等待导航'];
-  return [icon('car', 16), h('span', {}, h('b', {}, dur(r.drive)), ` · ${fmtKm(r.km)} km` + (r.dark > 0 && r.dark < DARK_ACT ? ` · 天黑 ${dur(r.dark)}` : ''))];
+  return [`车程 ${dur(r.drive)}`, r.dark >= DARK_ACT ? h('span', { class: 'todo-t' }, `天黑开 ${dur(r.dark)}`) : ''];
 }
 function updateRow(n, d, isNew) {
   if (d.day != null) n.dataset.day = d.day;
@@ -552,20 +542,11 @@ function updateRow(n, d, isNew) {
     n.dataset.day = d.d;
     n.querySelector('h3').textContent = `第${d.d - SUM.d0 + 1}天`;
     n.querySelector('.day-date').textContent = `${md(d.d)} ${wk(d.d)}`;
-    n.querySelector('.day-stats').textContent = st.drive ? `驾驶 ${dur(st.drive)} · ${fmtKm(st.km)} km` : '';
-    n.querySelector('.pill').hidden = !(st.drive > DAY_LONG);
-  } else if (d.type === 'dep') {
-    n.querySelector('.t').textContent = hm(d.t);
-    n.dataset.phase = phase(d.t, sun(d.poi.lon, d.poi.lat, dayOf(d.t))).key;
-    n.querySelector('.dep-txt').textContent = `从${d.name}出发`;
+    fill(n.querySelector('.day-sub'), d.dep ? `${hm(d.dep.t)} 从${d.dep.name}出发` : null, d.dep && st.drive ? ' · ' : null,
+      st.drive ? h('span', { class: st.drive > DAY_LONG ? 'todo-t' : null }, `驾驶 ${dur(st.drive)}` + (st.drive > DAY_LONG ? '，偏长' : '')) : null);
   } else if (d.type === 'leg') {
     const r = d.r, sig = [r.legState, r.legErr, r.km, r.drive, r.dark].join('|');
     if (n._sig !== sig) { n._sig = sig; n.querySelector('.leg-state').replaceChildren(...legStateNode(r)); }
-    // 驾驶段的颜色：从出发时的天色渐变到抵达时的天色
-    const a = r.from && r.from.s.poi, known = !r.unknown && a;
-    n.style.setProperty('--c0', known ? phase(r.from.dep, sun(a.lon, a.lat, dayOf(r.from.dep))).color : 'var(--line)');
-    n.style.setProperty('--c1', known ? r.ph.color : 'var(--line)');
-    const w = n.querySelector('.leg-warn'); w.hidden = !(r.dark >= DARK_ACT); w.textContent = `天黑驾驶 ${dur(r.dark || 0)}`;
     n.querySelector('.leg-retry').hidden = r.legState !== 'error';
   } else {
     const r = d.r, s = r.s, idx = stopIndex(r.id), known = !r.skipped && !r.unknown;
@@ -573,7 +554,6 @@ function updateRow(n, d, isNew) {
     n.classList.toggle('unknown', !!r.unknown);
     n.classList.toggle('is-sel', UI.sel === r.id);
     n.classList.toggle('fin', !!r.last);
-    if (known) n.dataset.phase = r.ph.key; else delete n.dataset.phase;
     const tEl = n.querySelector('.time');
     const newArr = known ? r.arr : null;
     if (!isNew && !firstRender && n._arr != null && newArr != null && n._arr !== newArr) showDelta(n, newArr - n._arr, rippleK++);
@@ -581,13 +561,11 @@ function updateRow(n, d, isNew) {
     tEl.textContent = known ? hm(r.arr) : '—';
     n.querySelector('.name').textContent = s.poi.name;
     n.querySelector('.dot').style.setProperty('--c', known ? r.ph.color : 'transparent');
-    const stay = s.mode === 'until' ? `过夜 · 次日 ${hm(s.at ?? 480)} 出发` : s.min ? `停留 ${dur(s.min)}` : '不停留';
-    const lodge = n.querySelector('.lodge');
-    lodge.hidden = !(known && r.overnight && !s.lodging);
-    n.querySelector('.sub').textContent = r.skipped ? '已跳过 · 不计入路线'
-      : r.unknown ? (r.last ? '终点 · 等待导航' : `${stay} · 等待导航`)
-      : r.last ? '终点' : r.overnight ? `${s.lodging ? '已订住宿' : '过夜'} · 次日 ${hm(r.dep)} 出发` : s.min ? `停留 ${dur(s.min)} · ${hm(r.dep)} 出发` : '不停留，直接出发';
-    n.querySelector('.card').setAttribute('aria-label', `${pad(idx + 1)} ${s.poi.name}，${r.skipped ? '已跳过' : known ? hm(r.arr) + ' 到达，' + r.ph.label : '等待导航'}`);
+    // 左列上面是到达时间，下面是离开时间；其余细节都在点开后的编辑页里。
+    n.querySelector('.till').textContent = known && !r.last && !r.overnight && s.min ? `${hm(r.dep)} 走` : '';
+    const night = known ? r.overnight : s.mode === 'until';
+    fill(n.querySelector('.sub'), r.skipped ? '已跳过' : r.last ? '终点' : night ? (s.lodging ? '过夜 · 已订住宿' : ['过夜', h('span', { class: 'todo-t' }, '未订住宿')]) : s.min ? `停留 ${dur(s.min)}` : '不停留');
+    n.querySelector('.card').setAttribute('aria-label', `${pad(idx + 1)} ${s.poi.name}，${r.skipped ? '已跳过' : known ? hm(r.arr) + ' 到达，' + n.querySelector('.sub').textContent : '等待导航'}`);
     const sk = n.querySelector('.sa-skip');
     sk.replaceChildren(icon(r.skipped ? 'restore' : 'skip', 18), h('span', {}, r.skipped ? '恢复' : '跳过'));
   }
@@ -606,7 +584,15 @@ function showDelta(n, dm, k) {
   }, 2400);
 }
 function renderTimeline() {
-  const rows = buildRows(P);
+  // 出发信息并进当天标题；同一天的车程和站点连成一块面板。
+  const rows = [];
+  for (const d of buildRows(P)) {
+    if (d.type === 'dep') { rows[rows.length - 1].dep = d; continue; }
+    if (d.type !== 'day' && rows[rows.length - 1].type === 'day') d.g1 = true;
+    if (d.type === 'day' && rows.length) rows[rows.length - 1].g2 = true;
+    rows.push(d);
+  }
+  if (rows.length) rows[rows.length - 1].g2 = true;
   const visible = tl.offsetParent !== null && !firstRender && !RM.matches;
   const prev = new Map(), pos = new Map();
   for (const n of Array.from(tl.children)) if (n.dataset.key) { prev.set(n.dataset.key, n); if (visible) pos.set(n.dataset.key, n.getBoundingClientRect().top); }
@@ -617,6 +603,7 @@ function renderTimeline() {
     let n = prev.get(d.key); const isNew = !n;
     if (isNew) n = createRow(d);
     updateRow(n, d, isNew);
+    n.classList.toggle('g1', !!d.g1); n.classList.toggle('g2', !!d.g2);
     used.add(d.key); order.push([n, isNew]);
   }
   const ghosts = [];
@@ -807,15 +794,15 @@ function buildEditor() {
   const e = {};
   e.root = h('div', { class: 'ed' });
   e.back = h('button', { class: 'ed-back press', type: 'button', onclick: deselect }, icon('back', 18), '返回行程总览');
-  e.num = h('span', { class: 'ed-num' }); e.name = h('h2', { class: 'ed-name' }); e.region = h('span', { class: 'ed-region' });
+  e.name = h('h2', { class: 'ed-name' }); e.region = h('span', { class: 'ed-region' });
   e.close = h('button', { class: 'icon-btn press ed-close', type: 'button', 'aria-label': '关闭', onclick: () => closeSheet() }, icon('close', 18));
-  const head = h('div', { class: 'ed-head', 'data-drag': '' }, h('div', { class: 'stack' }, e.num, e.name, e.region), e.close);
+  const head = h('div', { class: 'ed-head', 'data-drag': '' }, h('div', { class: 'stack' }, e.name, e.region), e.close);
   e.arr = h('strong', { class: 'big' }); e.phase = h('span', { class: 'phase-lg' }, h('i', {}), h('span', {}));
   e.bar = h('div', { class: 'daybar', role: 'img' }); e.stay = h('span', { class: 'stay' }); e.mkA = h('span', { class: 'mk' }); e.bar.append(e.stay, e.mkA);
   e.sun = h('p', { class: 'sun-text' });
   e.sunbox = h('div', { class: 'sunbox' },
     h('div', { class: 'sun-top' }, h('div', { class: 'stack' }, h('span', { class: 'lbl' }, '预计到达'), e.arr), e.phase),
-    e.bar, h('div', { class: 'ticks mono', 'aria-hidden': 'true' }, ...['0时', '6', '12', '18', '24时'].map(t => h('span', {}, t))), e.sun);
+    e.bar, h('div', { class: 'ticks' }, e.sr = h('span', {}), e.ss = h('span', {})), e.sun);
   e.note = h('p', { class: 'note' });
   e.segDur = h('button', { type: 'button', 'aria-pressed': 'true', onclick: () => setMode('dur') }, '停留时长');
   e.segUntil = h('button', { type: 'button', 'aria-pressed': 'false', onclick: () => setMode('until') }, '过夜，次日出发');
@@ -849,8 +836,7 @@ function updateEditor() {
   const r = findR(UI.sel);
   if (!r) return;
   const s = r.s, idx = stopIndex(r.id), sameStop = ED.lastId === r.id, known = !r.skipped && !r.unknown;
-  ED.num.textContent = pad(idx + 1) + (r.skipped ? ' · 已跳过' : r.last ? ' · 终点' : '');
-  ED.name.textContent = s.poi.name; ED.region.textContent = s.poi.address || '';
+  ED.name.textContent = s.poi.name; ED.region.textContent = [`第 ${idx + 1} 站`, r.skipped ? '已跳过' : r.last ? '终点' : '', s.poi.address].filter(Boolean).join(' · ');
   $('#sheet').setAttribute('aria-label', '编辑 ' + s.poi.name);
   ED.sunbox.hidden = !known;
   ED.controls.hidden = !!(r.skipped || r.last);
@@ -863,16 +849,17 @@ function updateEditor() {
     if (sameStop) roll(ED.arr, t, -1); else ED.arr.textContent = t;
     ED.phase.style.setProperty('--c', r.ph.color); ED.phase.lastChild.textContent = r.ph.label;
     ED.bar.style.background = skyGradient(r.sun);
-    ED.sunbox.dataset.ph = r.ph.key; setSky(r.ph.key);
+    ED.sunbox.dataset.ph = r.ph.key;
     const a = mod(r.arr) / 14.4;
     let b = a;
     if (r.dep != null) b = dayOf(r.dep) === r.day ? mod(r.dep) / 14.4 : 100;
     ED.mkA.style.left = a + '%';
     ED.stay.style.left = a + '%'; ED.stay.style.width = Math.max(0, b - a) + '%'; ED.stay.hidden = b - a < 0.2;
     ED.bar.setAttribute('aria-label', `日照条：日出 ${hm(r.sun.sr)}，日落 ${hm(r.sun.ss)}，${hm(r.arr)} 到达`);
-    const m = mod(r.arr), rel = m <= r.sun.ss ? (m < r.sun.sr ? `日出前 ${dur(r.sun.sr - m)} 抵达` : `日落前 ${dur(r.sun.ss - m)} 抵达`) : `日落后 ${dur(m - r.sun.ss)} 抵达`;
+    const m = mod(r.arr), rel = m <= r.sun.ss ? (m < r.sun.sr ? `日出前 ${dur(r.sun.sr - m)}抵达` : `日落前 ${dur(r.sun.ss - m)}抵达`) : `日落后 ${dur(m - r.sun.ss)}抵达`;
     const elev = elevOf(s.poi);
-    ED.sun.textContent = `日出 ${hm(r.sun.sr)} · 日落 ${hm(r.sun.ss)}\n${rel}` + (elev != null ? ` · 海拔 ${fmtKm(elev)} m` : '');
+    ED.sun.textContent = `${rel}\n车程 ${dur(r.drive)} · ${fmtKm(r.km)} km` + (elev != null ? ` · 海拔 ${fmtKm(elev)} m` : '');
+    ED.sr.textContent = `日出 ${hm(r.sun.sr)}`; ED.ss.textContent = `日落 ${hm(r.sun.ss)}`;
   }
   const until = s.mode === 'until';
   ED.seg.classList.toggle('right', until);
@@ -943,6 +930,8 @@ function openSheet(mode, opts) {
   sheetOpen = true; restoreFocus = document.activeElement;
   const dlg = WIDE.matches, fresh = layer.hidden, cur = springStop(sheet);
   layer.classList.remove('closing'); layer.classList.toggle('as-dialog', dlg); layer.hidden = false;
+  // 手机上遮罩跟着整个网页铺开，状态栏下面也一起变暗
+  layer.style.height = dlg ? '' : Math.max(root.scrollHeight, innerHeight) + 'px'; root.classList.toggle('sheet-up', !dlg);
   if (fresh) {
     scrim.style.transition = 'none'; scrim.style.opacity = '0';
     if (dlg) { sheet.style.transition = 'none'; sheet.style.transform = dlgTf(false); sheet.style.opacity = '0'; }
@@ -966,7 +955,7 @@ function closeSheet(from, v) {
   scrim.style.transition = ''; scrim.style.opacity = '0';
   app.inert = false; sheetMode = null;
   // 关闭动画不挡手：弹层一开始退场，下面的页面就能点。
-  layer.classList.add('closing');
+  layer.classList.add('closing'); root.classList.remove('sheet-up');
   const gone = () => { clearTimeout(closeTimer); if (!sheetOpen) { layer.hidden = true; layer.classList.remove('closing'); fill(sheetBody); } };
   closeTimer = setTimeout(gone, RM.matches ? 0 : dlg ? 300 : 900);
   if (dlg) { sheet.style.transform = dlgTf(false); sheet.style.opacity = '0'; }
@@ -975,6 +964,12 @@ function closeSheet(from, v) {
   if (restoreFocus && document.contains(restoreFocus) && !restoreFocus.closest('[inert]')) restoreFocus.focus({ preventScroll: true });
 }
 scrim.addEventListener('click', () => closeSheet());
+// 弹层打开时，手指落在不能滚动的地方不要带动后面的网页。
+layer.addEventListener('touchmove', e => {
+  if (!e.cancelable || e.target.closest('.ruler,.poster')) return;
+  if (e.target.closest('.sheet-body') && sheetBody.scrollHeight > sheetBody.clientHeight) return;
+  e.preventDefault();
+}, { passive: false });
 function fillSheet() {
   if (sheetMode === 'stop') { if (!ED) ED = buildEditor(); ED.lastId = null; fill(sheetBody, ED.root); updateEditor(); }
   else if (sheetMode === 'depart') buildDepart();
@@ -1273,7 +1268,7 @@ const pinDim = r => UI.mapDay != null && r.day !== UI.mapDay;
 const pinTap = r => () => { if (r.i === 0) openSheet('depart'); else select(r.id); };
 // 地图铺满整屏，路线只排在没被悬浮控件挡住的区域里。
 function mapInsets() {
-  const m = $('#paneMap').getBoundingClientRect(), dock = $('#mapDock').getBoundingClientRect();
+  const m = $('#map').getBoundingClientRect(), dock = $('#mapDock').getBoundingClientRect();
   const b = (dock.height ? m.bottom - dock.top : 60) + 34;
   if (WIDE.matches) return { t: 84, r: m.right - $('#inspector').getBoundingClientRect().left + 40, b, l: $('#paneTrip').getBoundingClientRect().right - m.left + 40 };
   return { t: $('#top').getBoundingClientRect().bottom - m.top + 62, r: 40, b, l: 40 };
@@ -1589,26 +1584,41 @@ function renderInspector(animate) {
 /* ================= navigation ================= */
 const TABS = ['trip', 'map', 'done'];
 const PANE = { trip: '#paneTrip', map: '#paneMap', done: '#paneDone' };
+/* 手机滚动整个网页，桌面滚动左侧栏。
+   Safari 只把“网页本身”的内容画到状态栏下面，内层滚动容器做不到；
+   贴着屏幕顶边的固定元素还会让那里变成纯色块，所以悬浮控件都离边 10px 以上。 */
+const root = document.documentElement;
+const SC = {
+  get y() { return WIDE.matches ? $('#paneTrip').scrollTop : Math.max(0, scrollY); },
+  get h() { return WIDE.matches ? $('#paneTrip').clientHeight : innerHeight; },
+  get end() { const e = WIDE.matches ? $('#paneTrip') : root; return e.scrollHeight - e.clientHeight; },
+  get top() { return WIDE.matches ? $('#paneTrip').getBoundingClientRect().top : 0; },
+  to(top, smooth) { (WIDE.matches ? $('#paneTrip') : window).scrollTo({ top: Math.max(0, top), behavior: smooth && !RM.matches ? 'smooth' : 'instant' }); }
+};
+const tabY = {};
 function setTab(t) {
   if (UI.tab === t) return;
   const dir = TABS.indexOf(t) > TABS.indexOf(UI.tab) ? 1 : -1;
-  UI.tab = t; app.dataset.tab = t; buzz(4);
+  tabY[UI.tab] = SC.y;
+  UI.tab = t; app.dataset.tab = root.dataset.tab = t; buzz(4);
   TABS.forEach(x => $(PANE[x]).classList.toggle('is-active', x === t));
   $$('.tabs .tab').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
   $('#tabbar').style.setProperty('--i', TABS.indexOf(t));
   app.classList.remove('collapsed');
-  app.classList.toggle('stuck', t === 'trip' && $('#paneTrip').scrollTop > stuckAt());
-  if (t === 'map') renderMap(true);
   if (t === 'done') renderDone();
-  anim($(PANE[t]), [{ opacity: 0, transform: `translateX(${dir * 14}px)` }, { opacity: 1, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  if (!WIDE.matches) SC.to(t === 'map' ? 0 : tabY[t] || 0);
+  syncScroll();
+  if (t === 'map') renderMap(true);
+  // 地图里有固定定位的控件，动画只能用透明度
+  anim($(PANE[t]), t === 'map' ? [{ opacity: 0 }, { opacity: 1 }] : [{ opacity: 0, transform: `translateX(${dir * 14}px)` }, { opacity: 1, transform: 'none' }], { duration: 280, easing: 'cubic-bezier(.2,.8,.2,1)' });
 }
 function scrollToDay(d) {
   if (!WIDE.matches && UI.tab !== 'trip') setTab('trip');
-  const pane = $('#paneTrip'), row = Array.from(tl.children).find(n => n.classList.contains('row-day') && n.dataset.key && +n.dataset.day === d);
+  const row = Array.from(tl.children).find(n => n.classList.contains('row-day') && n.dataset.key && +n.dataset.day === d);
   if (!row) return;
-  const top = row.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - stripBottom() + 6;
+  const top = row.getBoundingClientRect().top - SC.top + SC.y - stripBottom() + 6;
   UI.dayLock = true; markDay(d);
-  pane.scrollTo({ top: Math.max(0, top), behavior: RM.matches ? 'auto' : 'smooth' });
+  SC.to(top, true);
   buzz(4);
 }
 function jumpTo(key) {
@@ -1617,9 +1627,7 @@ function jumpTo(key) {
   requestAnimationFrame(() => {
     const n = tl.querySelector(`[data-key="${key}"]`);
     if (!n) return;
-    const pane = $('#paneTrip');
-    const top = n.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop - pane.clientHeight / 2 + 40;
-    pane.scrollTo({ top: Math.max(0, top), behavior: RM.matches ? 'auto' : 'smooth' });
+    SC.to(n.getBoundingClientRect().top - SC.top + SC.y - SC.h / 2 + 40, true);
     const target = n.querySelector('.card,.leg-body') || n;
     target.classList.remove('pulse'); void target.offsetWidth; target.classList.add('pulse');
     setTimeout(() => target.classList.remove('pulse'), 1400);
@@ -1638,44 +1646,42 @@ function markDay(d) {
   slideTo(strip, on); centerIn(strip, on);
 }
 function syncScroll() {
-  const pane = $('#paneTrip'), y = pane.scrollTop;
-  if (WIDE.matches || UI.tab === 'trip') app.classList.toggle('stuck', y > stuckAt());
-  const box = pane.getBoundingClientRect(), ref = box.top + (strip.hidden ? 60 : stripBottom()) + 52, mid = box.top + box.height * .42;
-  let day = null, ph = null;
+  const y = SC.y;
+  root.classList.toggle('deep', !WIDE.matches && y > innerHeight * .5);
+  if (!WIDE.matches && UI.tab !== 'trip') { app.classList.remove('stuck'); return; }
+  app.classList.toggle('stuck', y > stuckAt());
+  if (UI.dayLock) return;
+  const ref = SC.top + (strip.hidden ? 60 : stripBottom()) + 52;
   for (const n of tl.children) {
     if (n.classList.contains('row-day') || n.dataset.day == null || !n.dataset.key) continue;
-    const b = n.getBoundingClientRect().bottom;
-    if (day == null && b > ref) day = +n.dataset.day;
-    if (n.dataset.phase) { ph = n.dataset.phase; if (b > mid) break; }   // 天色取屏幕中部的那一站
+    if (n.getBoundingClientRect().bottom > ref) { markDay(+n.dataset.day); break; }
   }
-  if (!UI.sel) setSky(ph);
-  if (!UI.dayLock) markDay(day);
 }
 (() => {
   const pane = $('#paneTrip');
   let lastY = 0, ticking = false;
-  pane.addEventListener('scroll', () => {
+  const onScroll = () => {
     if (ticking) return; ticking = true;
     requestAnimationFrame(() => {
       ticking = false;
-      const y = pane.scrollTop, dy = y - lastY, end = pane.scrollHeight - pane.clientHeight;
-      if (!WIDE.matches) {
-        if (y <= stuckAt() || y > end - 40) app.classList.remove('collapsed');
+      const y = SC.y, dy = y - lastY;
+      if (!WIDE.matches && UI.tab === 'trip') {
+        if (y <= stuckAt() || y > SC.end - 40) app.classList.remove('collapsed');
         else if (dy > 5) app.classList.add('collapsed');
         else if (dy < -10) app.classList.remove('collapsed');
       }
       lastY = y;
-      closeSwipe();
+      if (Math.abs(dy) > 1) closeSwipe();
       syncScroll();
     });
-  }, { passive: true });
+  };
+  pane.addEventListener('scroll', onScroll, { passive: true });
+  addEventListener('scroll', onScroll, { passive: true });
   // 切换条自身变宽变窄（收起右上角按钮）后，选中块重新对齐。
   // 点了某一天之后，选中项保持不变，直到手指再次滑动时间轴。
   ['touchmove', 'wheel'].forEach(ev => pane.addEventListener(ev, () => { UI.dayLock = false; }, { passive: true }));
   new ResizeObserver(() => slideTo(strip, strip.querySelector('.dchip.on'))).observe(strip);
 })();
-
-$('#paneDone').addEventListener('scroll', e => app.classList.toggle('under', e.target.scrollTop > 24), { passive: true });
 
 /* 标签栏：点按切换，也可以按住选中块左右拖，松手停在最近的一项 */
 (() => {
@@ -1830,7 +1836,7 @@ function enterPreview(parsed, label) {
   if (sheetOpen) closeSheet();
   undoStack.length = 0; pvLoading = null;
   renderAll();
-  $('#paneTrip').scrollTo({ top: 0 });
+  SC.to(0);
 }
 function leavePreview(adopt) {
   if (!PREVIEW) return;
@@ -2347,7 +2353,7 @@ function renderAll() {
   if (sheetMode === 'reorder' && !dragging) renderReorder();
   renderPreviewBar();
   ensureElevations();
-  if (S.stops.length) syncScroll();
+  if (S.stops.length) { setSky(P[0].ph.key); syncScroll(); }
 }
 $('#undoBtn').append(icon('undo', 20));
 $('#shareBtn').append(icon('share', 20));
@@ -2380,13 +2386,19 @@ WIDE.addEventListener('change', () => {
   if (w === wasWide) return;
   wasWide = w;
   if (sheetOpen) closeSheet();
-  app.classList.remove('collapsed', 'stuck');
+  app.classList.remove('collapsed', 'stuck'); root.classList.remove('deep');
   if (!w) { $('#inspector').replaceChildren(); UI.sel = null; renderSelection(); renderDone(); }
   renderInspector(false);
   if (mapVisible()) renderMap(false);
 });
 let rz = 0;
-addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (mapVisible()) renderMap(false); syncScroll(); }); });
+let vw = innerWidth, vh = innerHeight;
+addEventListener('resize', () => {
+  // Safari 收起地址栏也会触发 resize，这种小变化不用重画地图
+  const minor = !WIDE.matches && innerWidth === vw && Math.abs(innerHeight - vh) < 120;
+  if (!minor) { vw = innerWidth; vh = innerHeight; }
+  cancelAnimationFrame(rz); rz = requestAnimationFrame(() => { if (!minor && mapVisible()) renderMap(false); syncScroll(); });
+});
 
 renderAll();
 if (WIDE.matches) renderMap(true);
